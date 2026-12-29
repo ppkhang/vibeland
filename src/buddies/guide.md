@@ -1,6 +1,6 @@
 # Changing the buddy in Vibeland
 
-You are an AI agent and the person wants their buddy changed. The buddy is the small pixel character in the Ask tab. It is one text file, `buddy.txt`, in the same folder as `vibeland.exe`. You don't need to build anything or change any code.
+You are an AI agent and the person wants their buddy changed. The buddy is the small pixel character in the Ask tab. It is one text file, `buddy.txt`, in the same folder as this guide, usually `%LOCALAPPDATA%\Vibeland`. You don't need to build anything or change any code.
 
 ## What to do
 

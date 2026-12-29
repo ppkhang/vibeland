@@ -118,7 +118,7 @@ For smooth movement don't use a timer. Use a spring: [looks.md](looks.md#animati
 
 ## Keep something in a file
 
-`settings::file` gives the path of a file next to the program. Read it once when the app starts, write it when it changes. This keeps the glasses of the Water tab.
+`settings::file` gives the path of a file in the folder where Vibeland keeps its own. Read it once when the app starts, write it when it changes. This keeps the glasses of the Water tab.
 
 **1.** In `main`, inside `APP.set(Some(App {`, read it instead of starting at 0:
 

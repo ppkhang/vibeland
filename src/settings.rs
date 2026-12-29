@@ -1,9 +1,13 @@
-// settings.txt next to the exe, one "name = value" a line. What is not in it keeps its default.
+// settings.txt, one "name = value" a line. What is not in it keeps its default.
 use std::io::ErrorKind;
-use std::path::PathBuf;
-use std::sync::RwLock;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, RwLock};
+
+use windows::Win32::UI::Shell::FOLDERID_LocalAppData;
 
 use crate::agent::Agent;
+use crate::cast;
+use crate::catcher::known_folder;
 
 static NOW: RwLock<Option<&'static Settings>> = RwLock::new(None);
 
@@ -42,7 +46,7 @@ pub fn now() -> &'static Settings {
 
 // shortcut: the settings before this stay in memory, a few hundred bytes a change. Count references if they ever change by themselves.
 fn load(text: &str) -> &'static Settings {
-    let settings = Box::leak(Box::new(Settings::read(&[crate::cast::SETTINGS, text])));
+    let settings = Box::leak(Box::new(Settings::read(&[cast::SETTINGS, text])));
     *NOW.write().unwrap() = Some(settings);
     settings
 }
@@ -142,9 +146,23 @@ impl Settings {
     }
 }
 
-// Everything the island writes down for itself is next to the exe.
+// Everything the island writes down for itself is in here. Found once, so it can't change halfway.
+static FOLDER: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    let exe = std::env::current_exe().ok()?;
+    let own = known_folder(&FOLDERID_LocalAppData).filter(|_| cast::HAS_OWN_FOLDER && !cfg!(test)).map(|local| local.join(cast::NAME));
+    let folder = folder(exe.parent()?, own);
+    // When this fails, saving says so.
+    let _ = std::fs::create_dir_all(&folder);
+    Some(folder)
+});
+
+// A settings.txt next to the exe keeps everything there, to carry it around or to try something out.
+fn folder(program: &Path, own: Option<PathBuf>) -> PathBuf {
+    own.filter(|_| !program.join("settings.txt").exists()).unwrap_or(program.into())
+}
+
 pub fn file(name: &str) -> Option<PathBuf> {
-    Some(std::env::current_exe().ok()?.with_file_name(name))
+    Some(FOLDER.as_ref()?.join(name))
 }
 
 #[cfg(test)]
@@ -161,6 +179,17 @@ mod tests {
         assert_eq!(Settings::read(&[own, "playlist ="]).playlist, "");
         let read = Settings::read(&["agent = Command\nagent command = a --b=\"c d\"\nbuddy = off", "agent = hal"]);
         assert_eq!((read.agent, read.agent_command.as_str(), read.buddy), (Agent::Other, "a --b=\"c d\"", false));
+    }
+
+    #[test]
+    fn a_settings_file_next_to_the_program_keeps_everything_there() {
+        let program = std::env::temp_dir().join(format!("island-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&program).unwrap();
+        let own = Some(PathBuf::from("own"));
+        assert_eq!((folder(&program, own.clone()), folder(&program, None)), ("own".into(), program.clone()));
+        std::fs::write(program.join("settings.txt"), "").unwrap();
+        assert_eq!(folder(&program, own), program);
+        std::fs::remove_dir_all(&program).unwrap();
     }
 
     #[test]

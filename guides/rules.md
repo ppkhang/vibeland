@@ -36,10 +36,10 @@ Pixel art has to stay on whole pixels, or its edges shimmer when it moves. Draw 
 
 ## Their files are theirs
 
-- The shelf only remembers where a file is. Zip and shrink write a new file into a folder called made, next to the program, and never touch the original.
+- The shelf only remembers where a file is. Zip and shrink write a new file into a folder called made, next to `settings.txt`, and never touch the original.
 - When a file is dropped on the island, the answer to the other program must never be "moved", or that program deletes the original. That is `DropTarget::answer` in `src/shelf.rs`.
 - Clips are deleted to the Recycle Bin (`recycle`), never for good.
-- `settings.txt`, `shelf.txt` and `buddy.txt` next to the program belong to the person. Don't replace them when you install a build.
+- `settings.txt`, `shelf.txt` and `buddy.txt` in `%LOCALAPPDATA%\Vibeland` belong to the person. Don't replace or delete them.
 
 ## One `App` at a time
 

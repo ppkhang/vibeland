@@ -11,7 +11,7 @@ Vibeland is made by someone who shares it. If the person passes on a changed ver
 | Sign-ins to Spotify and Discord | Not found any more. Sign in again |
 | Clips | A new folder under Videos. The old clips stay in the old one and no longer show. Move them by hand |
 | Start with Windows | The old entry stays. Turn it off with the old version first, then on again with the new one |
-| Settings, shelf, buddy | Stay, they are next to the program |
+| Settings, shelf, buddy | A new, empty folder under `%LOCALAPPDATA%`. Copy the files from the old one, `%LOCALAPPDATA%\Vibeland`, while the app is closed |
 
 `INSTANCE` in `src/bare.rs` keeps a second copy from starting. With another value there, the changed app and the usual one can both run, and then they lie on top of each other at the top of the screen. Leave it, unless that is wanted.
 

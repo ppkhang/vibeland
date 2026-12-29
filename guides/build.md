@@ -64,7 +64,7 @@ Check at least: a long text, a light background (dark text on `0xFFF6F6F8`), and
 
 Only one copy can run at a time. A second one closes itself without a word. So to see the real thing, the one that runs has to be closed first. **Ask the person before you do that**, and don't do it while they are in a game, a call or a recording.
 
-1. Copy `settings.txt` from the folder of their program into `target/release`, so it looks the way they know it. Copy, don't move.
+1. It uses their own settings, shelf and buddy, so it looks the way they know it. To keep those out of a risky try, copy `settings.txt` from `%LOCALAPPDATA%\Vibeland` into `target/release` first. Then everything it writes stays there.
 2. Let them close the app: Ctrl + right click on the island.
 3. Start `target/release/island.exe`.
 4. Let them try it. Tell them what is new and where.
@@ -79,7 +79,7 @@ With the person's yes:
 1. Close the app (Ctrl + right click on the island).
 2. Copy the program that is there now to a second file, if you haven't yet.
 3. Copy `target/release/island.exe` over the one they use, **with the same name in the same folder**. Then Start with Windows keeps working.
-4. Leave `settings.txt`, `shelf.txt` and `buddy.txt` there as they are.
+4. Settings, shelf and buddy are not touched by this. If `settings.txt`, `shelf.txt` and `buddy.txt` are in that folder too, leave them as they are.
 5. Start it.
 
 If copying fails with "in use", it still runs.

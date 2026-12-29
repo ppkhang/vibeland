@@ -19,7 +19,7 @@ For the two ids the person makes a free app of their own on the site that the bu
 
 ## settings.txt
 
-The same settings, and two more, are in `settings.txt` in the folder of the program. One `name = value` on a line, in capitals or not. If the file isn't there, make it.
+The same settings, and two more, are in `settings.txt` in `%LOCALAPPDATA%\Vibeland`. If there is one next to the program, that one counts, and the shelf and the buddy are there too. One `name = value` on a line, in capitals or not. If the file isn't there, make it.
 
 | Line | Values | If left out |
 |---|---|---|
@@ -53,7 +53,7 @@ Claude, Codex and Gemini are in Settings > Ask. For anything else choose "Someth
 
 ## The buddy
 
-One text file, `buddy.txt`, next to the program: the picture, the colors, the name and what it says. [src/buddies/guide.md](../src/buddies/guide.md) has everything. The person gets the same guide from Settings > Ask > Change the buddy.
+One text file, `buddy.txt`, next to `settings.txt`: the picture, the colors, the name and what it says. [src/buddies/guide.md](../src/buddies/guide.md) has everything. The person gets the same guide from Settings > Ask > Change the buddy.
 
 ## With the mouse
 

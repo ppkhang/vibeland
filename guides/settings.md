@@ -1,6 +1,6 @@
 # Add or change a setting
 
-All settings are lines in `settings.txt`, next to the program. `src/settings.rs` reads and writes them. `src/options.rs` is the window. You can have a setting without a row in the window, but not a row without a setting.
+All settings are lines in `settings.txt`, in `%LOCALAPPDATA%\Vibeland`. `src/settings.rs` reads and writes them. `src/options.rs` is the window. You can have a setting without a row in the window, but not a row without a setting.
 
 - `settings::now()` gives the current ones, from anywhere, also from other threads. It is cheap.
 - `settings::change(name, value)` writes one line and leaves the rest of the file alone, notes included.

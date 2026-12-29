@@ -12,6 +12,8 @@ pub const NAME: &str = "Vibeland";
 // The first start is an ordinary island. Ask needs an AI program, so it waits in the settings.
 pub const SETTINGS: &str = "hidden tabs = Ask";
 pub const HAS_SETTINGS: bool = true;
+// Under %LOCALAPPDATA%, not next to the exe.
+pub const HAS_OWN_FOLDER: bool = true;
 // In the title of the settings, and in the taskbar.
 pub const APP_ICONS: [&[u8]; 2] = [include_bytes!("../logo/vibeland-plain.ico"), include_bytes!("../logo/vibeland.ico")];
 pub const ASK_TAB: &str = "Ask";
@@ -111,7 +113,7 @@ fn own_buddy() -> Option<std::result::Result<String, String>> {
     }
 }
 
-// The instructions for their AI agent, next to the exe.
+// The instructions for their AI agent, next to their buddy.txt.
 // shortcut: one that is there already stays, even an old one, replace it when the format changes.
 pub fn write_guide() -> std::io::Result<std::path::PathBuf> {
     let file = settings::file("BUDDY.md").ok_or(std::io::ErrorKind::NotFound)?;

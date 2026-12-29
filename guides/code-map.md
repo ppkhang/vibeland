@@ -8,7 +8,7 @@ One window, one big struct (`App` in `src/main.rs`), and a few threads that send
 |---|---|---|
 | `src/main.rs` | The window, `App`, tabs, mouse, keyboard, sizes, nearly all drawing. The constants for places and colors are at the top | |
 | `src/options.rs` | The settings window: `Topic`, `Choice`, `Field`, and more functions of `App` | main |
-| `src/settings.rs` | Reads and writes `settings.txt`. `settings::file` gives a path next to the program | everyone |
+| `src/settings.rs` | Reads and writes `settings.txt`. `settings::file` gives a path in the folder for its own files | everyone |
 | `src/bare.rs` | Name, icons, texts, the buddy in Ask, and hooks that do nothing here. Inside the code this module is called `cast` | main, options |
 | `src/canvas.rs` | Drawing: shapes, text, pictures. `Rect`, `fade`, `mix_color` | everything that draws |
 | `src/glass.rs` | The glass: looks at what is behind the island, blurs and bends it | main, artwork |
@@ -150,7 +150,7 @@ Everything is in units, not pixels. `Canvas` multiplies by the Windows scaling. 
 
 ## Files it writes
 
-All next to the program, unless it says otherwise.
+All in `%LOCALAPPDATA%\Vibeland`, unless it says otherwise. If there is a `settings.txt` next to the program, all of it is there instead.
 
 | File | Written by | What |
 |---|---|---|
