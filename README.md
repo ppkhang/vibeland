@@ -19,7 +19,7 @@ Your music, your files, the last 30 seconds of your screen and your own AI,<br>i
 - **The whole app is 1.7 MB.** The GIF up there is bigger.
 - **The glass is real glass.** It bends whatever is behind it, live, brighter on the rim and a little rainbow at the edge. The app works all of that out itself, from your actual desktop.
 - **No Electron, no web page, no UI framework.** One Rust program that draws everything itself. It asks for four libraries, and all four are Microsoft's own Windows bindings.
-- **It sits still when you do.** Closed and idle, it used 0.06 seconds of processor time in a whole minute.
+- **It sits still when you do.** Closed and idle, it used 0.2 seconds of processor time in a whole minute.
 - **It knows when to leave.** In a fullscreen video it's a thin line. In a game that takes over the screen or hides the mouse, it's gone.
 - **It can have a pixel cat.** The cat is a text file. We'll get to that.
 
@@ -28,13 +28,13 @@ Your music, your files, the last 30 seconds of your screen and your own AI,<br>i
 
 <br>
 
-On one laptop (Ryzen 5 4600H, Radeon graphics, Windows 10), with the release build of version 0.1.0:
+On one laptop (Ryzen 5 4600H, Radeon graphics, Windows 10), with the release build of version 0.1.1:
 
 | What | Result | How |
 |---|---|---|
-| Size of the program | 1,678,336 bytes | The finished `.exe`. The GIF is 2,081,838 |
-| Memory | 11 MB, or 5 MB with glass off | Private working set, the number Task Manager shows. Just started, closed, recording off |
-| Processor | 0.06 seconds in 60 | Same state, for one minute, with nobody touching it |
+| Size of the program | 1.71 million bytes | The finished `.exe`. The GIF is 2,081,838 |
+| Memory | 13 MB, or 7 MB with glass off | Private working set, the number Task Manager shows. Just started, closed, recording off |
+| Processor | 0.2 seconds in 60 | Same state, for one minute, with nobody touching it. 0.22 in the first minute, with the daily look for a new version in it, and 0.17 after |
 | Libraries | 4 asked for, 15 with everything they bring | `cargo tree` |
 
 It takes more while it's open, and a lot more while it keeps the last seconds of your screen: that alone is about 1 MB for every second, plus whatever your graphics driver wants. The small numbers were read on a hidden desktop, so yours will differ a bit.
@@ -85,7 +85,7 @@ Music, Shelf and Clips work from the first second. Ask and Discord stay hidden u
 
 You need Windows 10 or 11, 64 bit.
 
-**The quick way.** There is an early test version under [Releases](../../releases). Put `Vibeland.exe` in a folder where it can stay and open it. No installer. It isn't signed, so Windows may say it doesn't know the app. If you trust it: **More info**, then **Run anyway**.
+**The quick way.** Download `Vibeland.exe` from [Releases](../../releases/latest), put it in a folder where it can stay, and open it. No installer, and it updates itself. It isn't signed, so Windows may say it doesn't know the app. If you trust it: **More info**, then **Run anyway**.
 
 **From the source.** Install [Rust](https://rustup.rs), then its GNU tools and MinGW:
 
