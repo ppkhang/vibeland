@@ -492,6 +492,11 @@ impl Connection {
     }
 
     fn show_call(&mut self, mut call: Option<Call>) {
+        // Discord can send the same people in another order, such as after a volume change.
+        if let (Some(call), Some(known)) = (&mut call, &self.voice.call) {
+            let place = |person: &Person| known.people.iter().position(|other| other.id == person.id);
+            call.people.sort_by_key(|person| place(person).unwrap_or(usize::MAX));
+        }
         for person in call.iter_mut().flat_map(|call| &mut call.people) {
             person.talking = self.talking.contains(&person.id);
             person.is_me = self.me.as_ref() == Some(&person.id);
@@ -682,5 +687,30 @@ mod tests {
         assert_eq!(voice(false, true).after(Request::Mute), (false, false));
         assert_eq!(voice(true, false).after(Request::Deafen), (true, true));
         assert_eq!(voice(false, true).after(Request::Deafen), (false, false));
+    }
+
+    #[test]
+    fn people_keep_their_places_when_discord_shuffles_them() {
+        let call = |ids: &[&str]| {
+            let states: Vec<_> = ids.iter().map(|id| format!(r#"{{"nick":"{id}","user":{{"id":"{id}"}}}}"#)).collect();
+            Call::read(&parse(&format!(r#"{{"id":"7","voice_states":[{}]}}"#, states.join(","))).unwrap())
+        };
+        let mut connection = Connection {
+            pipe: File::open("NUL").unwrap(),
+            asked: 0,
+            me: None,
+            voice: Voice::default(),
+            talking: Vec::new(),
+            call_moved: false,
+            ping_unplaced: false,
+            changed: false,
+        };
+        let mut order = |ids: &[&str]| -> String {
+            connection.show_call(call(ids));
+            connection.voice.call.iter().flat_map(|call| &call.people).map(|person| person.id.as_str()).collect()
+        };
+        assert_eq!(order(&["1", "2", "3"]), "123");
+        assert_eq!(order(&["2", "3", "1"]), "123");
+        assert_eq!(order(&["4", "3", "1"]), "134");
     }
 }
