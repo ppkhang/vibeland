@@ -110,7 +110,7 @@ fn own_buddy() -> Option<std::result::Result<String, String>> {
 // The instructions for their AI agent, next to the exe.
 // shortcut: one that is there already stays, even an old one, replace it when the format changes.
 pub fn write_guide() -> std::io::Result<std::path::PathBuf> {
-    let file = settings::file("AGENTS.md").ok_or(std::io::ErrorKind::NotFound)?;
+    let file = settings::file("BUDDY.md").ok_or(std::io::ErrorKind::NotFound)?;
     if !file.exists() {
         std::fs::write(&file, buddy::GUIDE)?;
     }

@@ -299,7 +299,7 @@ impl App {
                 }
                 let next = TOP + ROW * Agent::ALL.len() as f32 + 16.0;
                 items.extend([card(next, 2), switch(row(next, 0), "Show the buddy", now.buddy, Choice::Buddy)]);
-                items.push(Item::new(row(next, 1), "Change the buddy", Kind::Words(""), None).about("Opens AGENTS.md, a guide to show your AI"));
+                items.push(Item::new(row(next, 1), "Change the buddy", Kind::Words(""), None).about("Opens BUDDY.md, a guide to show your AI"));
                 items.push(Item::new(end(row(next, 1), 56.0, 26.0), "Open", Kind::Button, Some(Choice::Guide)));
             }
             Topic::Clips => {

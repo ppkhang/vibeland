@@ -158,7 +158,7 @@ All next to the program, unless it says otherwise.
 | `shelf.txt` | `Shelf` | Paths on the shelf, and since when |
 | Folder made | `make` in `src/packer.rs` | Zips and smaller copies. After 7 days they go, unless they are on the shelf |
 | Folder snips | `src/catcher.rs` | Copies of the newest 20 screenshots |
-| `AGENTS.md` | `write_guide` in `src/bare.rs` | The buddy guide, when the person asks for it |
+| `BUDDY.md` | `write_guide` in `src/bare.rs` | The buddy guide, when the person asks for it |
 | Videos\Vibeland | `src/recorder.rs`, `film::copy` | Clips, and cuts of them |
 | Windows Credential Manager | `src/account.rs` | Sign-ins |
 | Registry, Run | `start_with_windows` in `src/options.rs` | Start with Windows |

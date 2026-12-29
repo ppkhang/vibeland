@@ -1,4 +1,4 @@
-// Box, the buddy for an AI without one of its own. AGENTS.md says what every line does.
+// Box, the buddy for an AI without one of its own. BUDDY.md says what every line does.
 name = Box
 hello = Hi! Ask me something.
 thinking = Hmm…

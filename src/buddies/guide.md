@@ -82,7 +82,7 @@ Change only `buddy.txt`. `settings.txt` next to it belongs to the settings page,
 ## The example, Box
 
 ```
-// Box, the buddy for an AI without one of its own. AGENTS.md says what every line does.
+// Box, the buddy for an AI without one of its own. BUDDY.md says what every line does.
 name = Box
 hello = Hi! Ask me something.
 thinking = Hmm…

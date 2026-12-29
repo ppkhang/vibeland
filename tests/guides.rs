@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 // Written by the app or the build, so they are not in this folder.
-const WRITTEN: [&str; 7] = ["settings.txt", "shelf.txt", "buddy.txt", "AGENTS.md", "target", ".exe", "Cargo.toml"];
+const WRITTEN: [&str; 7] = ["settings.txt", "shelf.txt", "buddy.txt", "BUDDY.md", "target", ".exe", "Cargo.toml"];
 // From Windows, Rust or its crates. The code still has to use them.
 const ELSEWHERE: [&str; 21] = [
     "HWND", "WM_APP", "WM_TIMER", "WM_HOTKEY", "WM_MOUSEMOVE", "WM_KILLFOCUS", "RegisterHotKey", "UnregisterHotKey", "SetCapture", "MOD_NOREPEAT",
