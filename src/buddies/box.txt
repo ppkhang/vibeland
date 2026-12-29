@@ -1,0 +1,29 @@
+// Box, the buddy for an AI without one of its own. AGENTS.md says what every line does.
+name = Box
+hello = Hi! Ask me something.
+thinking = Hmm…
+asleep = Zzz…
+talks like =
+floats = no
+head = 1
+
+eyes = #8DF0B4
+g = #D9D3C4
+G = #B3AB98
+k = #26322E
+r = #E4574C
+d = #8F8877
+
+picture
+..gggggggggggg..
+.gggggggggggggg.
+.ggkkkkkkkkkkgg.
+.ggkkkkkkkkkkgg.
+.ggkkEkkkkEkkgg.
+.ggkkEkkkkEkkgg.
+.ggkkkkkkkkkkgg.
+.ggkkkkkkkkkkgg.
+.gggggggggggggg.
+.GGGGGGGGGGGrGG.
+..GGGGGGGGGGGG..
+....dd....dd....
