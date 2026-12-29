@@ -9,7 +9,8 @@ use crate::*;
 
 pub const INSTANCE: PCWSTR = w!("Vibeland");
 pub const NAME: &str = "Vibeland";
-pub const SETTINGS: &str = "";
+// The first start is an ordinary island. Ask needs an AI program, so it waits in the settings.
+pub const SETTINGS: &str = "hidden tabs = Ask";
 pub const HAS_SETTINGS: bool = true;
 // In the title of the settings, and in the taskbar.
 pub const APP_ICONS: [&[u8]; 2] = [include_bytes!("../logo/vibeland-plain.ico"), include_bytes!("../logo/vibeland.ico")];
@@ -20,6 +21,9 @@ pub const CALL_VOLUME_WIDTH: f32 = 152.0;
 pub const STRIP_END: f32 = editor::PILL.x + editor::PILL.w;
 pub const HOLDS: &str = "Let go to keep it here";
 pub const SHRINKS: &str = "Let go to make it smaller, videos too";
+// Whatever plays, from any program.
+pub const PLAYER: &str = "";
+pub const KEEPS_NONE: &str = "Drop files here to keep them close";
 pub const KEEPS_ONE: &str = "Here until you take it out";
 pub const KEEPS_MORE: &str = "Here until you take them out";
 

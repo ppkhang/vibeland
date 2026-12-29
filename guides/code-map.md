@@ -16,7 +16,7 @@ One window, one big struct (`App` in `src/main.rs`), and a few threads that send
 | `src/emoji.rs` | Text with emojis in color | canvas |
 | `src/pixels.rs` | Small pixel art: `paint`, the zip box, the plaster | main, buddy |
 | `src/screen.rs` | What is in front: a game, a browser, the desktop. Decides `Presence` | main, activity |
-| `src/media.rs` | `Command`, and the song that plays: reads it from Windows and controls it | main |
+| `src/media.rs` | `Command`, and the song that plays: reads it from Windows and controls it. `pick` says which player, `PLAYER` in `src/bare.rs` can keep it to one | main, volume |
 | `src/artwork.rs` | The cover, its colors and its glass | main |
 | `src/volume.rs` | Volume of one program (`AppVolume`) | main |
 | `src/playlist.rs` | Adds the song to a Spotify playlist, through the web | main |
@@ -107,7 +107,7 @@ The next free number is 6.
 | Mouse moves: remember it in `hovered` | `mouse_move` |
 | Button down: remember it in `pressed`, or start a drag | `mouse_down` |
 | Button up: run it, if it is still the same | `mouse_up` |
-| Music commands go on to Spotify | `commands`, then `media::send` |
+| Music commands go on to the player | `commands`, then `media::send` |
 | The wheel | `scroll`, then `turn_to` |
 
 Details and recipes are in [controls.md](controls.md).

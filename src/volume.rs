@@ -12,7 +12,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Interface, PWSTR, Result};
 
-pub const SPOTIFY: &str = "spotify.exe";
+use crate::media::is_player;
+
 pub const DISCORD: &str = "discord.exe";
 
 pub struct AppVolume {
@@ -21,7 +22,15 @@ pub struct AppVolume {
 
 impl AppVolume {
     pub fn find(program: &str) -> Option<Self> {
-        let sessions = sessions_of(program).ok()?;
+        Self::of(|path| is_program(path, program))
+    }
+
+    pub fn of_player(app: &str) -> Option<Self> {
+        Self::of(|path| is_player(path, app))
+    }
+
+    fn of(is_it: impl Fn(&str) -> bool) -> Option<Self> {
+        let sessions = sessions_of(is_it).ok()?;
         (!sessions.is_empty()).then_some(Self { sessions })
     }
 
@@ -53,7 +62,7 @@ impl AppVolume {
     }
 }
 
-fn sessions_of(program: &str) -> Result<Vec<ISimpleAudioVolume>> {
+fn sessions_of(is_it: impl Fn(&str) -> bool) -> Result<Vec<ISimpleAudioVolume>> {
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let device = devices.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
@@ -62,7 +71,7 @@ fn sessions_of(program: &str) -> Result<Vec<ISimpleAudioVolume>> {
         let mut found = Vec::new();
         for index in 0..list.GetCount()? {
             let session: IAudioSessionControl2 = list.GetSession(index)?.cast()?;
-            if session.GetProcessId().is_ok_and(|id| is_program(&process_path(id), program)) {
+            if session.GetProcessId().is_ok_and(|id| is_it(&process_path(id))) {
                 found.push(session.cast()?);
             }
         }
@@ -101,10 +110,9 @@ mod tests {
 
     #[test]
     fn matches_only_the_wanted_program() {
-        assert!(is_program("C:\\Users\\a\\AppData\\Roaming\\Spotify\\Spotify.exe", SPOTIFY));
         assert!(is_program("C:\\Users\\a\\AppData\\Local\\Discord\\app-1.0\\Discord.exe", DISCORD));
-        assert!(!is_program("C:\\Spotify\\other.exe", SPOTIFY));
-        assert!(!is_program("C:\\Apps\\NotSpotify.exe", SPOTIFY));
-        assert!(!is_program("", SPOTIFY));
+        assert!(!is_program("C:\\Discord\\other.exe", DISCORD));
+        assert!(!is_program("C:\\Apps\\NotDiscord.exe", DISCORD));
+        assert!(!is_program("", DISCORD));
     }
 }

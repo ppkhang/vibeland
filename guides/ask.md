@@ -6,6 +6,7 @@ In the code the Ask tab is `Tab::Claude`, whichever AI answers. Functions withou
 
 | Wish | Do this |
 |---|---|
+| Show or hide the tab | Settings > Ask > Show the Ask tab. It is off at first (`SETTINGS` in `src/bare.rs`) |
 | Codex or Gemini instead of Claude | Settings > Ask |
 | Any other AI, also one on this computer | Settings > Ask > Something else, with a command: [without-code.md](without-code.md#another-ai) |
 | Another buddy, its name, colors, greeting, how it talks | `buddy.txt`: [src/buddies/guide.md](../src/buddies/guide.md) |
@@ -56,7 +57,7 @@ Then:
 
 - `meet` in `src/bare.rs`: which buddy it gets. `buddy::BOX` is fine.
 - `draw_logo`: its mark in the round icon, if it should have one.
-- `Topic::Ask` in `src/options.rs` gets the row by itself. The window is full there, so make it 42 taller: `SIZE` in the same file.
+- `Topic::Ask` in `src/options.rs` gets the row by itself. The window is full there, so make it 42 taller: `BODY` and `SIZE` in the same file.
 - `Settings::read` finds it by its key.
 
 In the arm give the question as input, not as an argument. Arguments can be seen by other programs, and a question may hold anything. Turn off tools, files and the web with the arguments that AI has for it. Look them up in its own help, don't guess.

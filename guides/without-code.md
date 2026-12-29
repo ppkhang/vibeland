@@ -10,7 +10,7 @@ The gear at the top right of the open island.
 |---|---|
 | Look | Background: Glass, Dark, Light or Like Windows. Start with Windows |
 | Tabs | A switch for each tab. One always stays. Discord needs its id first |
-| Ask | Which AI answers. Show the buddy. The guide for changing the buddy |
+| Ask | Show the Ask tab, off at first. Then which AI answers. Show the buddy. The guide for changing the buddy |
 | Clips | Keep the last seconds, and how many: 10, 20 or 30. Alt+F10 saves them |
 | Shelf | Keep what I copy: copied text turns into sticky notes |
 | Accounts | Name of the Spotify playlist for the plus button. Spotify id. Discord id |
@@ -25,7 +25,7 @@ The same settings, and two more, are in `settings.txt` in the folder of the prog
 |---|---|---|
 | `glass = on` | on, off | on |
 | `look = windows` | dark, light, windows. Only seen while glass is off | windows |
-| `hidden tabs = Clips, Shelf` | Music, Ask, Shelf, Clips. Discord too | none |
+| `hidden tabs = Clips, Shelf` | Music, Ask, Shelf, Clips. Discord too. Nothing after the = shows them all | Ask |
 | `agent = claude` | claude, codex, gemini, command | claude |
 | `agent command = ollama run llama3.2` | Used while `agent` is command | none |
 | `buddy = on` | on, off | on |

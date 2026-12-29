@@ -30,8 +30,9 @@ A new file in `src` has to be named in [code-map.md](code-map.md). The test asks
 |---|---|
 | Nothing starts | One is already running. Only one can. Or the island is hidden behind a fullscreen game |
 | It starts, but shows the old version | Another copy started, for example with Windows. Look in Task Manager where it is: right click, Open file location |
+| Ask isn't there | It is off at first. Settings > Ask |
 | The new tab isn't there | Is it in `TABS`? Is it under `hidden tabs` in `settings.txt`? Discord only shows with an id |
-| The button shows, but does nothing | `control_at` doesn't find it, or `mouse_up` sends it to Spotify with its last arm. Mind that clicks are without `left`, drawing is with it |
+| The button shows, but does nothing | `control_at` doesn't find it, or `mouse_up` sends it to the player with its last arm. Mind that clicks are without `left`, drawing is with it |
 | The button works beside where it is drawn | Two different places. Use one constant for both |
 | It is in the wrong place at another scaling | A number in pixels got mixed with units. Everything on `Canvas` is in units |
 | It only changes after moving the mouse | Call `retarget` or `draw` after the change |

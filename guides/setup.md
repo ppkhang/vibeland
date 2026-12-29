@@ -6,7 +6,7 @@ Everything here is optional:
 
 | Without any setup | Needs setup |
 |---|---|
-| Song, cover, play, skip, volume of the Spotify app | The plus that puts a song in your playlist: [Spotify](#spotify) |
+| Song or video from any player: cover, play, skip, and the volume of most | The plus that puts a song in your playlist: [Spotify](#spotify) |
 | Shelf, clips, notes | The Discord tab: [Discord](#discord) |
 | | The Ask tab: [the AI](#the-ai-in-ask) |
 
@@ -71,7 +71,7 @@ Discord only lets an application control calls for people on its own list, so us
 
 Ask uses an AI program that is on your computer, with the account you already have. Vibeland never sees your password. Questions count towards the limits of that account.
 
-1. In the settings open **Ask**. **Ready** next to a name means that its program is there.
+1. In the settings open **Ask** and turn on **Show the Ask tab**. **Ready** next to a name means that its program is there.
 2. If it isn't, click **Get it** and follow the page for Windows. These are programs for the terminal, so the usual desktop app of that AI may not be enough.
 3. Sign in once. Open a terminal (press the Windows key, type `terminal`, press Enter), type the line from the table, press Enter and follow the browser:
 
@@ -81,7 +81,7 @@ Ask uses an AI program that is on your computer, with the account you already ha
 | Codex | `codex login` |
 | Gemini, which is the Antigravity program | `agy login` |
 
-4. Choose the AI in the settings. Then open the Ask tab, click the text box, type a question and press Enter.
+4. Choose the AI in the settings, under **Ask**. Then open the Ask tab, click the text box, type a question and press Enter.
 
 | It says | Do this |
 |---|---|

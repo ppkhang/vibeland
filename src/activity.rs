@@ -103,7 +103,7 @@ fn shows_video(app: &str, is_video: bool) -> bool {
     !app.contains("spotify") && (is_video || VIDEO_APPS.iter().any(|known| app.contains(known)) || is_firefox(&app))
 }
 
-fn is_firefox(app: &str) -> bool {
+pub fn is_firefox(app: &str) -> bool {
     app.len() == 16 && app.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 

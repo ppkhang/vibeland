@@ -2,11 +2,9 @@
 use std::sync::Once;
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
 use windows::core::{PCWSTR, w};
 
@@ -15,24 +13,27 @@ use crate::settings::Look;
 use crate::*;
 
 const TOPICS: [(Topic, &str, &str); 6] = [
+    (Topic::Ask, "Ask", "Ask"),
     (Topic::Look, "Look", "Look"),
     (Topic::Tabs, "Tabs", "Tabs on the island"),
-    (Topic::Ask, "Ask", "Who answers in Ask"),
     (Topic::Clips, "Clips", "Clips"),
     (Topic::Shelf, "Shelf", "Shelf"),
     (Topic::Accounts, "Accounts", "Spotify and Discord"),
 ];
-const SIZE: (f32, f32) = (530.0, 384.0);
-const LEFT: f32 = 154.0;
-const RIGHT: f32 = 514.0;
+// With room for the shadow around what is seen.
+const SIZE: (f32, f32) = (578.0, 432.0);
+const BODY: Rect = Rect::new(24.0, 20.0, 530.0, 384.0);
+const CORNER: f32 = 18.0;
+const LEFT: f32 = BODY.x + 154.0;
+const RIGHT: f32 = BODY.x + 514.0;
 const PAD: f32 = 14.0;
-const TOP: f32 = 44.0;
+const TOP: f32 = BODY.y + 44.0;
 const ROW: f32 = 42.0;
 const LIST_ROW: f32 = 34.0;
 const SWITCH: (f32, f32) = (36.0, 20.0);
 const GROUND: (u32, u32) = (0x19191C, 0xF3F3F5);
 const CLASS: PCWSTR = w!("IslandSettings");
-const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
+const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
 const TAB_KEY: u16 = 9;
 const LONGEST_FIELD: usize = 200;
 const LONGEST_COMMAND: usize = 2000;
@@ -42,9 +43,9 @@ const COLORS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Topic {
     #[default]
+    Ask,
     Look,
     Tabs,
-    Ask,
     Clips,
     Shelf,
     Accounts,
@@ -76,6 +77,7 @@ impl Field {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Choice {
+    Close,
     Topic(Topic),
     Glass,
     Look(Look),
@@ -188,19 +190,14 @@ fn next_choice(choices: &[Choice], now: Option<Choice>, is_back: bool) -> Option
 extern "system" fn options_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let point = || ((lparam.0 & 0xFFFF) as i16 as f32, (lparam.0 >> 16 & 0xFFFF) as i16 as f32);
     match message {
-        WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            let dc = unsafe { BeginPaint(window, &mut paint) };
-            with_app(|app| {
-                app.draw_options();
-                if let Some((_, canvas)) = &app.options.window {
-                    canvas.show(dc);
-                }
-            });
-            let _ = unsafe { EndPaint(window, &paint) };
+        // The empty part at the top moves the window.
+        WM_NCHITTEST => {
+            let mut spot = POINT { x: point().0 as i32, y: point().1 as i32 };
+            let _ = unsafe { ScreenToClient(window, &mut spot) };
+            let mut is_bar = false;
+            with_app(|app| is_bar = app.is_options_bar((spot.x as f32, spot.y as f32)));
+            return LRESULT(if is_bar { HTCAPTION } else { HTCLIENT } as isize);
         }
-        // Everything is painted over anyway.
-        WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEMOVE => {
             with_app(|app| {
                 let lit = app.option_at(point());
@@ -252,6 +249,7 @@ extern "system" fn options_proc(window: HWND, message: u32, wparam: WPARAM, lpar
                 }
             });
             let _ = unsafe { SetWindowPos(window, None, area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE) };
+            with_app(|app| app.redraw_options());
         }
         WM_CLOSE => {
             with_app(App::close_options);
@@ -265,8 +263,9 @@ impl App {
     fn options_shown(&self) -> Vec<Item> {
         let (now, topic) = (settings::now(), self.options.topic);
         let mut items: Vec<Item> = TOPICS.into_iter().enumerate().map(|(place, (topic, name, _))| {
-            Item::new(Rect::new(8.0, 10.0 + LIST_ROW * place as f32, 130.0, LIST_ROW), name, Kind::Topic, Some(Choice::Topic(topic)))
+            Item::new(Rect::new(BODY.x + 10.0, BODY.y + 12.0 + LIST_ROW * place as f32, 130.0, LIST_ROW), name, Kind::Topic, Some(Choice::Topic(topic)))
         }).collect();
+        items.push(Item::new(Rect::new(RIGHT - 26.0, BODY.y + 10.0, 26.0, 26.0), "\u{E8BB}", Kind::Link, Some(Choice::Close)));
         match topic {
             Topic::Look => {
                 items.extend([card(TOP, 2), Item::new(row(TOP, 0), "Background", Kind::Words(""), None)]);
@@ -283,9 +282,14 @@ impl App {
                 }));
             }
             Topic::Ask => {
-                items.push(card(TOP, Agent::ALL.len()));
+                let is_on = is_shown(Tab::Claude);
+                items.push(card(TOP, if is_on { 1 + Agent::ALL.len() } else { 1 }));
+                items.push(switch(row(TOP, 0), "Show the Ask tab", is_on, Choice::Tab(Tab::Claude)).about("Quick questions to your own AI, with a little buddy"));
+                if !is_on {
+                    return items;
+                }
                 for (place, agent) in Agent::ALL.into_iter().enumerate() {
-                    let area = row(TOP, place);
+                    let area = row(TOP, 1 + place);
                     if agent == Agent::Other {
                         items.push(Item::new(area, "Something else", Kind::One(now.agent == agent, ""), Some(Choice::Agent(agent))));
                         items.push(Item::new(end(area, 184.0, 28.0), "", Kind::Field(Field::Command), Some(Choice::Fill(Field::Command))));
@@ -297,7 +301,7 @@ impl App {
                         items.push(Item::new(end(area, 46.0, 28.0), "Get it", Kind::Link, Some(Choice::Install(agent))));
                     }
                 }
-                let next = TOP + ROW * Agent::ALL.len() as f32 + 16.0;
+                let next = TOP + ROW * (1 + Agent::ALL.len()) as f32 + 16.0;
                 items.extend([card(next, 2), switch(row(next, 0), "Show the buddy", now.buddy, Choice::Buddy)]);
                 items.push(Item::new(row(next, 1), "Change the buddy", Kind::Words(""), None).about("Opens BUDDY.md, a guide to show your AI"));
                 items.push(Item::new(end(row(next, 1), 56.0, 26.0), "Open", Kind::Button, Some(Choice::Guide)));
@@ -339,6 +343,10 @@ impl App {
         self.options_shown().into_iter().rev().filter(|item| item.area.contains(x / scale, y / scale)).find_map(|item| item.choice)
     }
 
+    fn is_options_bar(&self, (x, y): (f32, f32)) -> bool {
+        self.options.window.as_ref().is_some_and(|(_, canvas)| y / canvas.scale() < TOP) && self.option_at((x, y)).is_none()
+    }
+
     fn option_hint(&self) -> &'static str {
         match self.options.lit {
             Some(Choice::Fill(Field::Command)) => "Gets the question as text and answers in text",
@@ -356,10 +364,16 @@ impl App {
         let pick = |(dark, light): (u32, u32)| if is_light { light } else { dark };
         let ink = |strength: f32| fade(pick((WHITE, DARK)), strength);
         let on_lit = fade(pick((DARK, WHITE)), 1.0);
-        canvas.clear(fade(pick(GROUND), 1.0));
+        canvas.clear(0);
+        for grow in (1..=20).step_by(2).map(|grow| grow as f32) {
+            let shadow = Rect::new(BODY.x - grow, BODY.y - grow + 4.0, BODY.w + 2.0 * grow, BODY.h + 2.0 * grow);
+            canvas.fill(shadow, CORNER + grow, fade(0, 0.025));
+        }
+        canvas.fill(BODY, CORNER, fade(mix_color(pick(GROUND), pick((WHITE, DARK)), 0.12), 1.0));
+        canvas.fill(Rect::new(BODY.x + 1.0, BODY.y + 1.0, BODY.w - 2.0, BODY.h - 2.0), CORNER - 1.0, fade(pick(GROUND), 1.0));
         let title = TOPICS.into_iter().find(|(topic, ..)| *topic == self.options.topic).map_or("", |(.., title)| title);
-        canvas.text(title, BOLD, 13.0, ink(0.9), Rect::new(LEFT + 2.0, 14.0, RIGHT - LEFT, 22.0), Align::Left);
-        let below = Rect::new(LEFT + 2.0, SIZE.1 - 28.0, RIGHT - LEFT, 20.0);
+        canvas.text(title, BOLD, 13.0, ink(0.9), Rect::new(LEFT + 2.0, BODY.y + 12.0, RIGHT - LEFT - 40.0, 22.0), Align::Left);
+        let below = Rect::new(LEFT + 2.0, BODY.y + BODY.h - 28.0, RIGHT - LEFT, 20.0);
         match self.options.trouble {
             Some(trouble) => canvas.text(trouble, TEXT, 12.0, fade(pick(RED_TEXT), 1.0), below, Align::Left),
             None => canvas.text(self.option_hint(), TEXT, 12.0, ink(0.7), below, Align::Left),
@@ -368,7 +382,7 @@ impl App {
             let is_lit = choice.is_some() && self.options.lit == choice;
             let mut line = Rect { x: area.x + PAD, w: area.w - 2.0 * PAD, ..area };
             if is_lit && area.w == RIGHT - LEFT {
-                canvas.fill(Rect::new(area.x + 3.0, area.y + 3.0, area.w - 6.0, area.h - 6.0), 6.0, ink(0.06));
+                canvas.fill(Rect::new(area.x + 3.0, area.y + 3.0, area.w - 6.0, area.h - 6.0), 9.0, ink(0.06));
             }
             if matches!(kind, Kind::One(..)) {
                 (line.x, line.w) = (line.x + 28.0, line.w - 28.0);
@@ -382,14 +396,14 @@ impl App {
                 Kind::Topic => {
                     let is_open = choice == Some(Choice::Topic(self.options.topic));
                     if is_open || is_lit {
-                        canvas.fill(Rect::new(area.x, area.y + 1.0, area.w, area.h - 2.0), 7.0, ink(if is_open { 0.1 } else { 0.05 }));
+                        canvas.fill(Rect::new(area.x, area.y + 1.0, area.w, area.h - 2.0), 11.0, ink(if is_open { 0.1 } else { 0.05 }));
                     }
                     canvas.text(&text, if is_open { BOLD } else { TEXT }, 14.0, ink(if is_open || is_lit { 1.0 } else { 0.8 }), line, Align::Left);
                 }
                 Kind::Card(rows) => {
-                    canvas.fill(area, 8.0, if is_light { fade(WHITE, 1.0) } else { ink(0.05) });
+                    canvas.fill(area, 12.0, if is_light { fade(WHITE, 1.0) } else { ink(0.05) });
                     for number in 1..rows {
-                        canvas.fill(Rect::new(area.x, area.y + ROW * number as f32, area.w, 1.0), 0.0, ink(0.07));
+                        canvas.fill(Rect::new(area.x + PAD, area.y + ROW * number as f32, area.w - 2.0 * PAD, 1.0), 0.0, ink(0.07));
                     }
                 }
                 Kind::Switch(is_on) => {
@@ -415,19 +429,19 @@ impl App {
                     canvas.text(value, TEXT, 13.0, ink(0.7), line, Align::Right);
                 }
                 Kind::Button => {
-                    canvas.fill(area, 6.0, ink(if is_lit { 0.18 } else { 0.1 }));
+                    canvas.fill(area, area.h / 2.0, ink(if is_lit { 0.18 } else { 0.1 }));
                     canvas.text(&text, TEXT, 13.0, ink(1.0), area, Align::Center);
                 }
                 Kind::Link => {
                     let is_icon = text.chars().count() == 1;
                     if is_lit {
-                        canvas.fill(area, 6.0, ink(0.1));
+                        canvas.fill(area, area.h / 2.0, ink(0.1));
                     }
-                    canvas.text(&text, if is_icon { ICONS } else { TEXT }, 13.0, ink(if is_lit { 1.0 } else { 0.7 }), area, Align::Center);
+                    canvas.text(&text, if is_icon { ICONS } else { TEXT }, if choice == Some(Choice::Close) { 9.5 } else { 13.0 }, ink(if is_lit { 1.0 } else { 0.7 }), area, Align::Center);
                 }
                 Kind::Field(field) => {
                     let typed = self.options.filling.as_ref().filter(|(filled, _)| *filled == field).map(|(_, typed)| String::from_utf16_lossy(typed));
-                    canvas.fill(area, 6.0, ink(if typed.is_some() { 0.2 } else if is_lit { 0.14 } else { 0.08 }));
+                    canvas.fill(area, 10.0, ink(if typed.is_some() { 0.2 } else if is_lit { 0.14 } else { 0.08 }));
                     let line = Rect { x: area.x + 9.0, w: area.w - 18.0, ..area };
                     let saved = field.about().2;
                     match typed {
@@ -457,6 +471,7 @@ impl App {
         if self.options.window.is_none() {
             self.options.window = self.new_options().ok();
         }
+        self.redraw_options();
         if let Some((window, _)) = self.options.window {
             unsafe {
                 let _ = ShowWindow(window, if IsIconic(window).as_bool() { SW_RESTORE } else { SW_SHOW });
@@ -484,13 +499,10 @@ impl App {
             });
             let dpi = GetDpiForSystem();
             let canvas = Canvas::new(SIZE.0, SIZE.1, dpi as f32 / 96.0)?;
-            let mut area = RECT { right: canvas.width(), bottom: canvas.height(), ..Default::default() };
-            AdjustWindowRectExForDpi(&mut area, STYLE, false, WINDOW_EX_STYLE(0), dpi)?;
-            let (wide, tall) = (area.right - area.left, area.bottom - area.top);
+            let (wide, tall) = (canvas.width(), canvas.height());
             let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - wide) / 2, (GetSystemMetrics(SM_CYSCREEN) - tall) / 2);
             let title = HSTRING::from(format!("{} settings", cast::NAME));
-            let window = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &title, STYLE, x, y, wide, tall, None, None, Some(module.into()), None)?;
-            shade_title(window, self.options.is_light);
+            let window = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, CLASS, &title, STYLE, x, y, wide, tall, None, None, Some(module.into()), None)?;
             Ok((window, canvas))
         }
     }
@@ -503,8 +515,11 @@ impl App {
     }
 
     pub fn redraw_options(&self) {
-        if let Some((window, _)) = self.options.window {
-            let _ = unsafe { InvalidateRect(Some(window), None, false) };
+        if let Some((window, canvas)) = self.options.window.as_ref().filter(|(window, _)| !unsafe { IsIconic(*window) }.as_bool()) {
+            let mut area = RECT::default();
+            let _ = unsafe { GetWindowRect(*window, &mut area) };
+            self.draw_options();
+            canvas.present(*window, POINT { x: area.left, y: area.top });
         }
     }
 
@@ -544,6 +559,7 @@ impl App {
         let on = |is_on: bool| if is_on { "on" } else { "off" };
         self.options.trouble = None;
         match choice {
+            Choice::Close => self.close_options(),
             Choice::Topic(topic) => self.options.topic = topic,
             Choice::Glass => {
                 if !now.glass && self.change("glass", "on") {
@@ -728,9 +744,7 @@ impl App {
     pub fn see_look(&mut self) {
         let now = settings::now();
         self.options.is_light = !now.glass && (now.look == Look::Light || now.look == Look::Windows && windows_is_light());
-        if let Some((window, _)) = self.options.window {
-            shade_title(window, self.options.is_light);
-        }
+        self.redraw_options();
     }
 }
 
@@ -745,18 +759,6 @@ fn icon(file: &[u8], size: SYSTEM_METRICS_INDEX) -> Option<HICON> {
     let about = pictures.min_by_key(|about| (wide(about) < size, (wide(about) - size).abs()))?;
     let (long, start) = (number(about, 8), number(about, 12));
     unsafe { CreateIconFromResourceEx(file.get(start..start + long)?, true, 0x30000, size, size, LR_DEFAULTCOLOR) }.ok()
-}
-
-fn shade_title(window: HWND, is_light: bool) {
-    let is_dark = BOOL::from(!is_light);
-    unsafe {
-        let _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const is_dark).cast(), size_of::<BOOL>() as u32);
-        // Windows 10 only paints the title again when it thinks the window was left and came back.
-        let is_front = GetForegroundWindow() == window;
-        for is_active in [!is_front, is_front] {
-            DefWindowProcW(window, WM_NCACTIVATE, WPARAM(is_active as usize), LPARAM(0));
-        }
-    }
 }
 
 fn show_file(file: &Path) {

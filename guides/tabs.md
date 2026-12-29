@@ -21,13 +21,12 @@ All in `src/main.rs` unless it says otherwise.
 | `on_logo` | `false` if the round icon opens nothing | **Silent**: the icon grows under the mouse and does nothing |
 | `draw` | One more `else if` that calls your drawing | **Silent**: the tab shows the music |
 | `control_at`, last `match` | Which place is which `Command` | **Silent**: clicks do nothing |
-| `DOTS_X` | Keeps the dots in the middle: 5 less for each tab you add, 5 more for each you take away | **Silent**: dots off center |
 | `is_away`, `go_home` | Only if the tab has pages inside it | **Silent**: the title doesn't lead back |
 | `tab_shown` | Only if something has to start when the tab opens and stop when it closes | **Silent**: it never starts, or never stops |
 | `turn_to`, `expand` | Only if the tab reads files when it opens, like the shelf does with `shelf_changed` | **Silent**: old contents |
 | The test `scrolling_skips_the_loft_and_leaves_it_the_way_you_came` | It lists the tabs in order | The test fails |
 
-The settings window makes its row by itself from `TABS`. There is room for 7 tabs. For an 8th, make `SIZE` in `src/options.rs` taller.
+The settings window makes its row by itself from `TABS`. There is room for 7 tabs. For an 8th, make `BODY` and `SIZE` in `src/options.rs` taller.
 
 `Tab::Loft` is a leftover that never opens here. Leave its arms alone.
 
@@ -85,14 +84,10 @@ Water,
 Tab::Water => "Water",
 ```
 
-**4. Put it in the row.** In `TABS` raise the number and add the tab. In `DOTS_X` go 5 down:
+**4. Put it in the row.** In `TABS` raise the number and add the tab. The dots center themselves:
 
 ```rust
 const TABS: [Tab; 6] = [Tab::Music, Tab::Discord, Tab::Claude, Tab::Shelf, Tab::Clips, Tab::Water];
-```
-
-```rust
-const DOTS_X: f32 = 163.0;
 ```
 
 **5. Say that it has no row of buttons and no volume.** In `controls` add it to the arm that returns `&[]`, and in `slider` to the arm that gives `None`:
@@ -228,7 +223,7 @@ Change the order in `TABS`. The first one that isn't hidden is the one the islan
 
 Hiding is better: it does the same for the person and nothing can break. Discord is hidden for as long as there is no Discord id.
 
-To take a tab out for good, remove it from `TABS`, lower the number, and set `DOTS_X` 5 higher. Leave the variant and its arms: other code still names them. Then check these, which go to a tab by themselves:
+To take a tab out for good, remove it from `TABS` and lower the number. Leave the variant and its arms: other code still names them. Then check these, which go to a tab by themselves:
 
 - `expand` opens Clips right after a clip was saved. It asks `is_shown` first, which only looks at the settings and not at `TABS`.
 - `file_dragged` goes to Shelf when a file is dropped.

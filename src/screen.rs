@@ -170,14 +170,14 @@ pub fn stay_on_top(island: HWND) {
     }
 }
 
-pub fn bring_up(app: &str) -> bool {
+pub fn bring_up(is_it: impl Fn(&str) -> bool) -> bool {
     unsafe {
         let below = |window: &HWND| GetWindow(*window, GW_HWNDNEXT).ok();
         let found = std::iter::successors(GetTopWindow(None).ok(), below).find(|window| {
             IsWindowVisible(*window).as_bool()
                 && GetWindow(*window, GW_OWNER).is_err()
                 && GetWindowTextLengthW(*window) > 0
-                && program_path(*window).to_lowercase().ends_with(app)
+                && is_it(&program_path(*window).to_lowercase())
         });
         let Some(window) = found else {
             return false;

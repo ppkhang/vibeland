@@ -7,7 +7,7 @@ How a click travels, once, because every recipe here is a part of it:
 3. `control_at` turns the place into a `Command`, or `None`. **It is the only place that decides what can be clicked.**
 4. While the mouse moves, that command is in `hovered`. When the button goes down it is in `pressed`.
 5. `mouse_up` runs the command, but only if it is still the one that was pressed.
-6. A command that `mouse_up` has no arm for falls to its last arm, which sends it to the thread that talks to Spotify. That ignores what it doesn't know. **So a forgotten arm is no error, the button just does nothing.**
+6. A command that `mouse_up` has no arm for falls to its last arm, which sends it to the thread that talks to the player. That ignores what it doesn't know. **So a forgotten arm is no error, the button just does nothing.**
 
 Everything below is in `src/main.rs` unless it says otherwise.
 

@@ -72,7 +72,7 @@ use landing::Landing;
 use options::Options;
 use shelf::{Icon, NEW_FILES, SHELF_CHANGED, SHELF_DRAG, Shelf};
 use recorder::Recorder;
-use volume::{AppVolume, DISCORD, SPOTIFY};
+use volume::{AppVolume, DISCORD};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -144,9 +144,10 @@ const FACE_RADIUS: f32 = 18.0;
 const SMALL_FACE: f32 = 11.0;
 const SMALL_FACE_GAP: f32 = 28.0;
 const PEOPLE_COLORS: [u32; 5] = [0x5865F2, 0xC2578F, 0x3B8F6B, 0xB9722D, 0x7A5CC0];
+// Open, with nothing playing.
+const EMPTY_SIZE: (f32, f32) = (230.0, 64.0);
 const DOTS_Y: f32 = 179.0;
 const DOTS_GAP: f32 = 10.0;
-const DOTS_X: f32 = 168.0;
 // The loft is not one of them: a drag down from the top opens it.
 const TABS: [Tab; 5] = [Tab::Music, Tab::Discord, Tab::Claude, Tab::Shelf, Tab::Clips];
 const CLIP_CONTROLS: [Command; 3] = [Command::Record, Command::LastSeconds, Command::Microphone];
@@ -617,7 +618,7 @@ impl App {
             Tab::Claude | Tab::Shelf | Tab::Loft => return &[],
         }
         let first = if self.media.shuffled.is_some() { 0 } else { 1 };
-        let end = if self.has_slider() && playlist::is_set_up() { 5 } else { 4 };
+        let end = if self.has_slider() && playlist::is_set_up() && !self.media.is_elsewhere() { 5 } else { 4 };
         &CONTROLS[first..end]
     }
 
@@ -654,7 +655,7 @@ impl App {
             return Some(Command::Settings);
         }
         if !self.expanded || (self.tab == Tab::Music && !self.has_track()) {
-            return self.who_waits_at(x, y).filter(|_| self.expanded);
+            return self.dot_at(x, y).map(Command::Show).or_else(|| self.who_waits_at(x, y)).filter(|_| self.expanded);
         }
         if let Some(command) = self.editing().and_then(|editor| editor.control_at(x, y)) {
             return Some(command);
@@ -1921,8 +1922,8 @@ impl App {
             self.accent = self.artwork.as_ref().map_or(PURPLE, |artwork| artwork.accent);
             self.arrival = Spring::between(0.0, 1.0);
         }
-        if !self.is_hidden() && (new_track || media.playing != self.media.playing) {
-            self.volume = AppVolume::find(SPOTIFY);
+        if !self.is_hidden() && (new_track || media.playing != self.media.playing || media.app != self.media.app) {
+            self.volume = AppVolume::of_player(&media.app);
         }
         let previous = std::mem::replace(&mut self.media, media);
         if new_track {
@@ -1958,7 +1959,7 @@ impl App {
     }
 
     fn check_playlist(&self) {
-        if !self.has_track() || !playlist::is_set_up() {
+        if !self.has_track() || !playlist::is_set_up() || self.media.is_elsewhere() {
             return;
         }
         let (title, artist) = (self.media.title.clone(), self.media.artist.clone());
@@ -2078,7 +2079,7 @@ impl App {
             self.moving = false;
             let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
         } else if was_hidden {
-            self.volume = AppVolume::find(SPOTIFY);
+            self.volume = AppVolume::of_player(&self.media.app);
             self.open = Spring::default();
             self.height = Spring::between(0.0, self.height.target);
             self.draw();
@@ -2312,7 +2313,7 @@ impl App {
     fn update_timer(&self) {
         let is_calm = self.is_hidden() || self.is_strip();
         if media::IS_CALM.swap(is_calm, Ordering::Relaxed) && !is_calm {
-            // Nothing for Spotify, only a reason to look at once.
+            // Nothing for the player, only a reason to look at once.
             let _ = self.commands.send(Command::StopKeeping);
         }
         let interval = match (self.animations, self.expanded) {
@@ -2342,7 +2343,7 @@ impl App {
         self.animations = animations_enabled();
         let (width, height) = match (self.expanded, self.has_track() || self.tab != Tab::Music) {
             (true, true) => (PANEL_WIDTH, PANEL_HEIGHT),
-            (true, false) => (230.0, 64.0),
+            (true, false) => EMPTY_SIZE,
             (false, _) if self.is_strip() => (STRIP_WIDTH, STRIP_HEIGHT),
             (false, _) if let Some(width) = self.company_width() => (width, COMPACT_HEIGHT),
             (false, _) if self.has_small_faces() => (self.small_faces_width(), COMPACT_HEIGHT),
@@ -2399,7 +2400,7 @@ impl App {
             for spring in [&mut self.width, &mut self.height, &mut self.open] {
                 *spring = Spring::between(spring.target, spring.target);
             }
-            self.volume = AppVolume::find(SPOTIFY);
+            self.volume = AppVolume::of_player(&self.media.app);
         }
         moving |= self.cast_slides(step);
         moving |= self.turn.step(step, 320.0, 1.0, self.animations);
@@ -2755,6 +2756,9 @@ impl App {
         self.canvas.fill(area, radius, fade(circle, opacity));
         let dark = fade(mark, opacity);
         match self.tab {
+            Tab::Music if self.media.is_elsewhere() => {
+                self.canvas.text("\u{E8D6}", ICONS, 11.0 * size, dark, area, Align::Center);
+            }
             Tab::Music => {
                 for (down, bend, reach, thickness) in [(7.9, 11.0, 28.0, 1.8), (10.1, 10.0, 25.0, 1.6), (12.1, 9.0, 22.0, 1.4)] {
                     let (start, sweep) = (-90.0 - reach, 2.0 * reach);
@@ -2858,9 +2862,17 @@ impl App {
         }
     }
 
+    // The middle of the first dot. All of them together are centered.
+    fn dots_spot(&self) -> (f32, f32) {
+        let is_small = cast::HAS_SETTINGS && self.tab == Tab::Music && !self.has_track();
+        let (width, y) = if is_small { (EMPTY_SIZE.0, EMPTY_SIZE.1 - 6.0) } else { (PANEL_WIDTH, DOTS_Y) };
+        ((width - DOTS_GAP * (tabs(is_shown).len() - 1) as f32) / 2.0, y)
+    }
+
     fn dot_at(&self, x: f32, y: f32) -> Option<Tab> {
-        let place = ((x - DOTS_X - 2.0) / DOTS_GAP).round();
-        let is_near = self.tab != Tab::Loft && place >= 0.0 && (y - DOTS_Y).abs() < 7.0;
+        let (first, middle) = self.dots_spot();
+        let place = ((x - first) / DOTS_GAP).round();
+        let is_near = self.tab != Tab::Loft && place >= 0.0 && (y - middle).abs() < 7.0;
         tabs(is_shown).get(is_near.then_some(place as usize)?).copied()
     }
 
@@ -2868,10 +2880,11 @@ impl App {
         if self.tab == Tab::Loft {
             return;
         }
+        let (first, y) = self.dots_spot();
         for (index, tab) in tabs(is_shown).into_iter().enumerate() {
             let is_hovered = tab != self.tab && self.hovered == Some(Command::Show(tab));
             let radius = if is_hovered { 3.0 } else { 2.0 };
-            let area = Rect::new(left + DOTS_X + 2.0 + DOTS_GAP * index as f32 - radius, DOTS_Y - radius, 2.0 * radius, 2.0 * radius);
+            let area = Rect::new(left + first + DOTS_GAP * index as f32 - radius, y - radius, 2.0 * radius, 2.0 * radius);
             let strength = if tab == self.tab { 0.9 } else if is_hovered { 0.7 } else { 0.3 };
             self.canvas.fill(area, radius, self.ink(strength * opacity));
         }
@@ -3055,7 +3068,7 @@ impl App {
             _ if self.news.is_some() => self.news.clone().unwrap_or_default(),
             _ if !self.to_zip.is_empty() => "Click files to add them, then the box to zip".into(),
             _ if self.trouble.is_some() => self.trouble.clone().unwrap_or_default(),
-            (_, 0) => String::new(),
+            (_, 0) => cast::KEEPS_NONE.into(),
             (_, 1) => cast::KEEPS_ONE.into(),
             _ => cast::KEEPS_MORE.into(),
         };
@@ -3747,6 +3760,13 @@ impl App {
                             }
                             return;
                         }
+                        Tab::Music if self.media.is_elsewhere() => {
+                            let app = &self.media.app;
+                            if !bring_up(|path| media::is_player(path, app)) {
+                                open_link(&format!("shell:AppsFolder\\{app}"));
+                            }
+                            return;
+                        }
                         Tab::Music => ("\\spotify.exe", "spotify:"),
                         Tab::Discord => ("\\discord.exe", "discord:"),
                         Tab::Claude if let Some(home) = settings::now().agent.home() => home,
@@ -3755,14 +3775,14 @@ impl App {
                         Tab::Shelf if manager.is_empty() => return open_link("explorer.exe"),
                         Tab::Shelf => (its_name.as_str(), manager),
                     };
-                    if program.is_empty() || !bring_up(program) {
+                    if program.is_empty() || !bring_up(|path| path.ends_with(program)) {
                         open_link(link);
                     }
                     Ok(())
                 }
                 Command::ToPing => {
                     if let Some(link) = self.voice.ping.as_ref().and_then(|ping| ping.link.as_deref()) {
-                        bring_up("\\discord.exe");
+                        bring_up(|path| path.ends_with("\\discord.exe"));
                         open_link(link);
                     }
                     self.mark_ping_read();

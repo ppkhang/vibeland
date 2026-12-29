@@ -17,7 +17,7 @@ How to work with these guides:
 
 | I want to... | Where |
 |---|---|
-| Hide or show a tab | Settings > Tabs, [without-code.md](without-code.md) |
+| Hide or show a tab, also Ask | Settings > Tabs, [without-code.md](without-code.md) |
 | Make it dark, light or glass | Settings > Look, [without-code.md](without-code.md) |
 | Start it with Windows | Settings > Look, [without-code.md](without-code.md) |
 | Use Codex, Gemini or a local model in Ask | Settings > Ask, [without-code.md](without-code.md#another-ai) |

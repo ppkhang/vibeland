@@ -388,16 +388,9 @@ impl Canvas {
         }
     }
 
-    // For an ordinary window, which has no shape of its own.
+    // For a window that draws its own shape.
     pub fn clear(&self, color: u32) {
         unsafe { GdipGraphicsClear(self.graphics, color) };
-    }
-
-    pub fn show(&self, dc: HDC) {
-        unsafe {
-            GdipFlush(self.graphics, FlushIntentionSync);
-            let _ = BitBlt(dc, 0, 0, self.size.cx, self.size.cy, Some(self.dc), 0, 0, SRCCOPY);
-        }
     }
 
     pub fn copy(&self) -> Picture {

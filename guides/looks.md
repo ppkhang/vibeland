@@ -49,14 +49,14 @@ Glass is the most expensive thing on the screen. More blur, or a smaller `SHRINK
 | Size | Where |
 |---|---|
 | Open island | `PANEL_WIDTH`, `PANEL_HEIGHT` |
-| Open, with nothing playing | The arm with `(true, false)` in `retarget` |
+| Open, with nothing playing | `EMPTY_SIZE` |
 | Closed | The other arms in `retarget`, and `COMPACT_HEIGHT` |
 | Line over a fullscreen program | `STRIP_WIDTH`, `STRIP_HEIGHT` |
 | Round corners | `OPEN_CORNER` |
 | Curves where it meets the top of the screen | `FLARE` |
-| Settings window | `SIZE` in `src/options.rs` |
+| Settings window | `BODY` in `src/options.rs`, and `SIZE` for its shadow around it. `CORNER` for the round corners |
 
-Before you change `PANEL_WIDTH` or `PANEL_HEIGHT`: many places are fixed numbers made for 380 by 186. After a change look at every tab. These need care: `CONTROLS_Y`, `DOTS_Y`, `DOTS_X`, `PROGRESS_Y`, `VOLUME_Y`, `PLAY_Y`, `COVER_SIZE`, `ASK_BOX`, `ANSWER_AREA`, `CLIP_ROW`, `POCKETS` in `src/packer.rs`, and `SCREEN`, `PILL` and `SLIDER` in `src/editor.rs`. Making only the height a little bigger is the easiest.
+Before you change `PANEL_WIDTH` or `PANEL_HEIGHT`: many places are fixed numbers made for 380 by 186. After a change look at every tab. These need care: `CONTROLS_Y`, `DOTS_Y`, `PROGRESS_Y`, `VOLUME_Y`, `PLAY_Y`, `COVER_SIZE`, `ASK_BOX`, `ANSWER_AREA`, `CLIP_ROW`, `POCKETS` in `src/packer.rs`, and `SCREEN`, `PILL` and `SLIDER` in `src/editor.rs`. Making only the height a little bigger is the easiest.
 
 To make everything bigger at once, the Windows setting for scaling does it without code.
 
