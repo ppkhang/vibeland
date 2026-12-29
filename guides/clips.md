@@ -19,6 +19,18 @@ It answers with `News`, which `recorder_news` turns into words and pictures. A c
 
 `update_keeping` decides whether the last seconds are kept: not with the screen off, and not while the Clips tab is hidden.
 
+### On different PCs
+
+Recording needs the video encoder of the graphics chip that shows the main screen. There is no fallback to the processor, it would slow down games.
+
+- `Encoder::open` tries the encoders of that chip in turn. One that starts but never answers makes room for the next in `Encoder::work`. The one that worked is remembered in `WORKED`.
+- AMD chips get `own_encoder` first, because the one Windows picks never answers on some of them.
+- Without any encoder the news is `News::NoEncoder`, and nothing tries again by itself. After `News::Broken` it tries again after a minute.
+- Screens wider or higher than `LONGEST_SIDE` are made smaller. Turned screens are turned back, without the pointer.
+- Another main screen, or turning it, ends the file and starts a new one.
+
+This was only ever run on AMD. If it fails on another chip, start with `a_silent_encoder_makes_room_for_the_next` below, it prints how many encoders there are.
+
 ## Common changes
 
 | To change | Where | Mind |
@@ -76,7 +88,7 @@ What the buttons do is in `mouse_up`: `Command::PlayCut`, `Command::MuteCut`, `C
 | Test | What it does |
 |---|---|
 | `records_the_last_seconds` | Records the real screen for some seconds. Ask the person first |
-| `every_picture_arrives_whole_and_in_turn`, `uneven_pictures_keep_their_time`, `colors_survive_the_way_into_a_clip` | Use the graphics chip, show nothing |
+| `every_picture_arrives_whole_and_in_turn`, `uneven_pictures_keep_their_time`, `colors_survive_the_way_into_a_clip`, `a_silent_encoder_makes_room_for_the_next`, `a_turned_screen_is_the_right_way_up_in_a_clip` | Use the graphics chip, show nothing |
 
 Run one with its name:
 
@@ -84,4 +96,4 @@ Run one with its name:
 cargo test --no-default-features colors_survive -- --ignored
 ```
 
-After a change in `src/recorder.rs` run the three that use the chip. For a real check let the person save one clip and play it.
+After a change in `src/recorder.rs` run the five that use the chip, one after the other. For a real check let the person save one clip and play it.

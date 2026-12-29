@@ -3,7 +3,7 @@ use std::ffi::c_void;
 use std::fs;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -43,6 +43,15 @@ const SOUND_POLL: Duration = Duration::from_millis(20);
 const SOUND_LATE: i64 = SECOND / 10;
 // Turns, not time, so waking up from sleep does not count.
 const MOST_SILENT: u32 = 90;
+// One that never answered at all, so the next one gets its turn.
+const NEVER_ANSWERED: u32 = 45;
+// No H.264 encoder takes a longer side.
+const LONGEST_SIDE: u32 = 4096;
+const AMD: u32 = 0x1002;
+// Which encoder worked last time.
+static WORKED: AtomicUsize = AtomicUsize::new(0);
+// Times in a row Windows says that this screen can't be recorded at all, before it is believed.
+const MOST_REFUSED: u32 = 10;
 #[cfg(test)]
 static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const MOST_WAITING: u32 = 4;
@@ -60,6 +69,8 @@ pub enum News {
     RecordingLost,
     NoMicrophone,
     Broken,
+    // Nothing in this PC makes videos, so trying again is no use.
+    NoEncoder,
     Removed,
     NotRemoved,
 }
@@ -129,8 +140,8 @@ impl Recorder {
             let (orders, receiver) = channel();
             let (window, hears) = (self.window, self.hears.clone());
             let worker = thread::spawn(move || {
-                if run(&receiver, window, hears).is_err() {
-                    report(window, News::Broken);
+                if let Err(problem) = run(&receiver, window, hears) {
+                    report(window, if problem.code() == MF_E_TOPO_CODEC_NOT_FOUND { News::NoEncoder } else { News::Broken });
                 }
             });
             self.worker = Some((orders, worker));
@@ -234,8 +245,8 @@ fn film(orders: &Receiver<Order>, heard: &Receiver<Piece>, window: isize, writer
     // Or two of three pictures come late while a game keeps every core busy.
     let _ = unsafe { AvSetMmThreadCharacteristicsW(w!("Capture"), &mut 0) };
     let mut camera = Camera::open()?;
-    let mut encoder = Encoder::open(&camera)?;
-    let mut silent = 0;
+    let known = WORKED.load(Ordering::Relaxed);
+    let mut encoder = Encoder::open(&camera, known).or_else(|problem| if known > 0 { Encoder::open(&camera, 0) } else { Err(problem) })?;
     let clock = Clock::new()?;
     let mut kept: VecDeque<Piece> = VecDeque::new();
     let mut live: Option<Sender<Piece>> = None;
@@ -272,16 +283,21 @@ fn film(orders: &Receiver<Order>, heard: &Receiver<Piece>, window: isize, writer
             return Ok(());
         }
         let time = now();
-        if encoder.has_room() && (camera.look()? || time - fed_at >= CALM) {
-            encoder.feed(&camera.newest, time)?;
+        let is_due = encoder.has_room() && (camera.look()? || time - fed_at >= CALM);
+        // Another main screen has another size, so it gets a file of its own too.
+        if camera.is_stale
+            && let Ok(other) = Camera::open()
+        {
+            encoder = Encoder::open(&other, 0)?;
+            camera = other;
+            kept.clear();
+            waiting_to_record |= live.take().is_some();
+            continue;
+        }
+        if is_due {
             fed_at = time;
         }
-        let mut fresh = encoder.pictures()?;
-        // Some encoders take pictures and never give any back.
-        silent = if fresh.is_empty() { silent + 1 } else { 0 };
-        if silent > MOST_SILENT {
-            return Err(E_FAIL.into());
-        }
+        let mut fresh = encoder.work(&camera, is_due, time)?;
         fresh.extend(heard.try_iter());
         for piece in fresh {
             if live.as_ref().is_some_and(|live| live.send(piece.clone()).is_err()) {
@@ -339,6 +355,10 @@ struct Camera {
     context: ID3D11DeviceContext,
     video: ID3D11VideoContext1,
     output: IDXGIOutput1,
+    about: DXGI_OUTPUT_DESC,
+    // It shows a screen that isn't the main one any more, or that was turned.
+    is_stale: bool,
+    refused: u32,
     width: u32,
     height: u32,
     screen: Option<IDXGIOutputDuplication>,
@@ -381,25 +401,44 @@ pub fn open_chip(chip: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceCont
     }
 }
 
+fn main_screen() -> Result<(IDXGIAdapter1, IDXGIOutput, DXGI_OUTPUT_DESC)> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }?;
+    let screens = (0..).map_while(|index| unsafe { factory.EnumAdapters1(index) }.ok()).flat_map(|chip| {
+        let outputs: Vec<_> = (0..).map_while(|index| unsafe { chip.EnumOutputs(index) }.ok()).collect();
+        outputs.into_iter().filter_map(move |output| Some((chip.clone(), unsafe { output.GetDesc() }.ok().map(|about| (output, about))?)))
+    });
+    // The main screen is the one that starts at 0, 0.
+    let is_main = |about: &DXGI_OUTPUT_DESC| about.DesktopCoordinates.left == 0 && about.DesktopCoordinates.top == 0;
+    screens.map(|(chip, (output, about))| (chip, output, about)).find(|(.., about)| is_main(about)).ok_or(E_FAIL.into())
+}
+
+fn is_same_screen(one: &DXGI_OUTPUT_DESC, other: &DXGI_OUTPUT_DESC) -> bool {
+    one.DeviceName == other.DeviceName && one.Rotation == other.Rotation
+}
+
+fn is_on_its_side(turned: DXGI_MODE_ROTATION) -> bool {
+    turned == DXGI_MODE_ROTATION_ROTATE90 || turned == DXGI_MODE_ROTATION_ROTATE270
+}
+
+// Small enough for an encoder, which also only takes even sizes.
+fn clip_size((width, height): (u32, u32)) -> (u32, u32) {
+    let longest = width.max(height).max(LONGEST_SIDE) as u64;
+    let fitted = |side: u32| (side as u64 * LONGEST_SIDE as u64 / longest) as u32 & !1;
+    (fitted(width), fitted(height))
+}
+
 impl Camera {
     fn open() -> Result<Self> {
         unsafe {
-            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
-            let outputs = (0..).map_while(|index| factory.EnumAdapters1(index).ok()).flat_map(|adapter| {
-                let outputs: Vec<_> = (0..).map_while(|index| adapter.EnumOutputs(index).ok()).collect();
-                outputs.into_iter().map(move |output| (adapter.clone(), output))
-            });
-            // The main screen is the one that starts at 0, 0.
-            let is_main = |output: &IDXGIOutput| {
-                output.GetDesc().is_ok_and(|about| about.DesktopCoordinates.left == 0 && about.DesktopCoordinates.top == 0)
-            };
-            let (adapter, output) = outputs.into_iter().find(|(_, output)| is_main(output)).ok_or(Error::from(E_FAIL))?;
-            let RECT { left, top, right, bottom } = output.GetDesc()?.DesktopCoordinates;
+            let (adapter, output, about) = main_screen()?;
+            let RECT { left, top, right, bottom } = about.DesktopCoordinates;
             let (device, context) = open_chip(&adapter)?;
             let video = context.cast()?;
-            // The encoder only takes even sizes.
-            let (width, height) = ((right - left) as u32 & !1, (bottom - top) as u32 & !1);
-            let lens = Lens::new(&device, &video, (width, height), (width, height))?;
+            let seen = ((right - left) as u32, (bottom - top) as u32);
+            let (width, height) = clip_size(seen);
+            // Windows gives the picture the way the screen is built, not the way it stands.
+            let built = if is_on_its_side(about.Rotation) { (seen.1, seen.0) } else { seen };
+            let lens = Lens::new(&device, &video, built, about.Rotation, (width, height))?;
             let mut camera = Self {
                 chip: adapter.GetDesc1()?,
                 newest: lens.pool[0].0.clone(),
@@ -407,6 +446,9 @@ impl Camera {
                 device,
                 context,
                 output: output.cast()?,
+                about,
+                is_stale: false,
+                refused: 0,
                 width,
                 height,
                 screen: None,
@@ -425,7 +467,15 @@ impl Camera {
     fn look(&mut self) -> Result<bool> {
         if self.screen.is_none() && now() >= self.retry_at {
             // Fails while Windows shows its lock screen or asks for permission.
-            self.screen = unsafe { self.output.DuplicateOutput(&self.device) }.ok();
+            let opened = unsafe { self.output.DuplicateOutput(&self.device) };
+            // Always, if Windows runs the island on another chip than the one of the screen. Better no clip than a black one.
+            let is_refused = opened.as_ref().is_err_and(|problem| problem.code() == DXGI_ERROR_UNSUPPORTED);
+            self.refused = if is_refused { self.refused + 1 } else { 0 };
+            if self.refused > MOST_REFUSED {
+                return Err(E_FAIL.into());
+            }
+            self.screen = opened.ok();
+            self.is_stale = main_screen().is_ok_and(|(.., about)| !is_same_screen(&about, &self.about));
             self.has_looked = false;
             self.retry_at = now() + SECOND / 2;
             if self.screen.is_none() {
@@ -466,10 +516,11 @@ impl Camera {
             self.lens.shown.GetDesc(&mut kept);
         }
         if (size.Width, size.Height) != (kept.Width, kept.Height) {
-            self.lens = Lens::new(&self.device, &self.video, (size.Width, size.Height), (self.width, self.height))?;
+            self.lens = Lens::new(&self.device, &self.video, (size.Width, size.Height), self.about.Rotation, (self.width, self.height))?;
         }
         unsafe { self.context.CopyResource(&self.lens.shown, picture) };
-        if self.shows_pointer {
+        // shortcut: no pointer on a turned screen, it would lie on its side in the wrong place. Turn it too if anyone misses it.
+        if self.shows_pointer && self.about.Rotation.0 <= DXGI_MODE_ROTATION_IDENTITY.0 {
             unsafe { draw_pointer(&self.lens.shown) }?;
         }
         self.develop()
@@ -493,7 +544,7 @@ impl Camera {
     }
 }
 
-fn texture(device: &ID3D11Device, (width, height): (u32, u32), format: DXGI_FORMAT, extra: u32) -> Result<ID3D11Texture2D> {
+fn texture(device: &ID3D11Device, (width, height): (u32, u32), format: DXGI_FORMAT, uses: D3D11_BIND_FLAG, extra: u32) -> Result<ID3D11Texture2D> {
     let about = D3D11_TEXTURE2D_DESC {
         Width: width,
         Height: height,
@@ -502,7 +553,7 @@ fn texture(device: &ID3D11Device, (width, height): (u32, u32), format: DXGI_FORM
         Format: format,
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Usage: D3D11_USAGE_DEFAULT,
-        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        BindFlags: (D3D11_BIND_RENDER_TARGET | uses).0 as u32,
         MiscFlags: extra,
         ..Default::default()
     };
@@ -513,8 +564,8 @@ fn texture(device: &ID3D11Device, (width, height): (u32, u32), format: DXGI_FORM
 
 impl Lens {
     // shortcut: a game that changes the screen's shape mid recording gets stretched, add bars if that ever happens.
-    fn new(chip: &ID3D11Device, video: &ID3D11VideoContext1, screen: (u32, u32), clip: (u32, u32)) -> Result<Self> {
-        let shown = texture(chip, screen, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?;
+    fn new(chip: &ID3D11Device, video: &ID3D11VideoContext1, screen: (u32, u32), turned: DXGI_MODE_ROTATION, clip: (u32, u32)) -> Result<Self> {
+        let shown = texture(chip, screen, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_FLAG(0), D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?;
         let rate = DXGI_RATIONAL { Numerator: FRAMES as u32, Denominator: 1 };
         let about = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
@@ -533,12 +584,15 @@ impl Lens {
             video.VideoProcessorSetStreamColorSpace1(&processor, 0, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
             video.VideoProcessorSetOutputColorSpace1(&processor, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
             video.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
+            // The same turns, but one counts from 0 and the other from 1.
+            video.VideoProcessorSetStreamRotation(&processor, 0, turned.0 > 1, D3D11_VIDEO_PROCESSOR_ROTATION((turned.0 - 1).max(0)));
             let mut input = None;
             let about = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D, ..Default::default() };
             device.CreateVideoProcessorInputView(&shown, &kinds, &about, Some(&mut input))?;
             let about = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D, ..Default::default() };
             let film = |_| {
-                let picture = texture(chip, clip, DXGI_FORMAT_NV12, 0)?;
+                // Not every chip knows the first way, and not every encoder needs it.
+                let picture = texture(chip, clip, DXGI_FORMAT_NV12, D3D11_BIND_VIDEO_ENCODER, 0).or_else(|_| texture(chip, clip, DXGI_FORMAT_NV12, D3D11_BIND_FLAG(0), 0))?;
                 let mut view = None;
                 device.CreateVideoProcessorOutputView(&picture, &kinds, &about, Some(&mut view))?;
                 Ok((picture, view.ok_or(Error::from(E_FAIL))?))
@@ -573,6 +627,12 @@ struct Encoder {
     events: IMFMediaEventGenerator,
     _manager: IMFDXGIDeviceManager,
     settings: Option<ICodecAPI>,
+    // Where pictures go in and pieces come out.
+    streams: (u32, u32),
+    // Which one to try if this one never answers.
+    next: usize,
+    works: bool,
+    silent: u32,
     key_at: i64,
     format: Format,
     wanted: u32,
@@ -612,6 +672,9 @@ fn encoded_type(width: u32, height: u32) -> Result<IMFMediaType> {
 
 // Windows always picks the encoder of the newest AMD driver, and that one never answers on a chip with a driver of its own.
 fn own_encoder(chip: &DXGI_ADAPTER_DESC1) -> Option<IMFTransform> {
+    if chip.VendorId != AMD {
+        return None;
+    }
     const AMD_H264: GUID = GUID::from_u128(0xadc9bc80_0f41_46c6_ab75_d693d793597d);
     type GetClass = unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut c_void) -> HRESULT;
     let name = format!("ven_{:04x}&dev_{:04x}", chip.VendorId, chip.DeviceId);
@@ -634,27 +697,46 @@ fn own_encoder(chip: &DXGI_ADAPTER_DESC1) -> Option<IMFTransform> {
     }
 }
 
+// On the chip that shows the screen: nothing has to be copied, and the other one is free for a game.
+fn listed_encoders(chip: &DXGI_ADAPTER_DESC1) -> Result<Vec<IMFActivate>> {
+    unsafe {
+        let mut wanted = None;
+        MFCreateAttributes(&mut wanted, 1)?;
+        let wanted = wanted.ok_or(Error::from(E_FAIL))?;
+        let luid = std::slice::from_raw_parts((&raw const chip.AdapterLuid).cast::<u8>(), size_of::<LUID>());
+        wanted.SetBlob(&MFT_ENUM_ADAPTER_LUID, luid)?;
+        let makes = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
+        let (mut found, mut count) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0);
+        let flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
+        MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER, flags, None, Some(&makes), &wanted, &mut found, &mut count)?;
+        let encoders = (0..count as usize).filter_map(|index| found.add(index).read()).collect();
+        CoTaskMemFree(Some(found.cast()));
+        Ok(encoders)
+    }
+}
+
 impl Encoder {
-    // On the chip that shows the screen: nothing has to be copied, and the other one is free for a game.
-    fn open(camera: &Camera) -> Result<Self> {
+    // The first one from there on that starts. Whether it also works shows later.
+    fn open(camera: &Camera, from: usize) -> Result<Self> {
+        let (own, listed) = (own_encoder(&camera.chip), listed_encoders(&camera.chip)?);
+        let mut problem = Error::from(if own.is_none() && listed.is_empty() { MF_E_TOPO_CODEC_NOT_FOUND } else { E_FAIL });
+        let all = own.into_iter().map(Ok).chain(listed.iter().map(|encoder| unsafe { encoder.ActivateObject() }));
+        for (place, transform) in all.enumerate().skip(from) {
+            match transform.and_then(|transform| Self::start(camera, transform, place + 1)) {
+                Ok(encoder) => return Ok(encoder),
+                Err(other) => problem = other,
+            }
+        }
+        Err(problem)
+    }
+
+    fn start(camera: &Camera, transform: IMFTransform, next: usize) -> Result<Self> {
         let (width, height) = (camera.width, camera.height);
         unsafe {
-            let mut wanted = None;
-            MFCreateAttributes(&mut wanted, 1)?;
-            let wanted = wanted.ok_or(Error::from(E_FAIL))?;
-            let luid = std::slice::from_raw_parts((&raw const camera.chip.AdapterLuid).cast::<u8>(), size_of::<LUID>());
-            wanted.SetBlob(&MFT_ENUM_ADAPTER_LUID, luid)?;
-            let makes = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
-            let (mut found, mut count) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0);
-            let flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
-            MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER, flags, None, Some(&makes), &wanted, &mut found, &mut count)?;
-            let encoders: Vec<_> = (0..count as usize).filter_map(|index| found.add(index).read()).collect();
-            CoTaskMemFree(Some(found.cast()));
-            let transform = match own_encoder(&camera.chip) {
-                Some(transform) => transform,
-                None => encoders.first().ok_or(Error::from(E_FAIL))?.ActivateObject()?,
-            };
             transform.GetAttributes()?.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+            // Without an answer they are just 0.
+            let (mut input, mut output) = ([0], [0]);
+            let streams = if transform.GetStreamIDs(&mut input, &mut output).is_ok() { (input[0], output[0]) } else { (0, 0) };
             let (mut token, mut manager) = (0, None);
             MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
             let manager = manager.ok_or(Error::from(E_FAIL))?;
@@ -667,14 +749,41 @@ impl Encoder {
                 let _ = settings.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(BITRATE));
                 let _ = settings.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(FRAMES as u32));
                 let _ = settings.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
+                // Or it may want more pictures before the first piece than there are.
+                if camera.chip.VendorId != AMD {
+                    let _ = settings.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+                }
             }
-            transform.SetOutputType(0, &encoded_type(width, height)?, 0)?;
-            transform.SetInputType(0, &video_type(&MFVideoFormat_NV12, width, height)?, 0)?;
+            transform.SetOutputType(streams.1, &encoded_type(width, height)?, 0)?;
+            transform.SetInputType(streams.0, &video_type(&MFVideoFormat_NV12, width, height)?, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             let format = Format { width, height, header: Vec::new() };
-            Ok(Self { events: transform.cast()?, transform, _manager: manager, settings, format, wanted: 0, waiting: 0, key_at: 0 })
+            Ok(Self { events: transform.cast()?, transform, _manager: manager, settings, streams, next, works: false, silent: 0, format, wanted: 0, waiting: 0, key_at: 0 })
         }
+    }
+
+    // Some take pictures and never give any back, so one that never did makes room for the next.
+    fn work(&mut self, camera: &Camera, is_due: bool, time: i64) -> Result<Vec<Piece>> {
+        let fed = if is_due { self.feed(&camera.newest, time) } else { Ok(()) };
+        let made = fed.and_then(|()| self.pictures());
+        if made.as_ref().is_ok_and(|made| !made.is_empty()) {
+            if !self.works {
+                self.works = true;
+                WORKED.store(self.next.saturating_sub(1), Ordering::Relaxed);
+            }
+            self.silent = 0;
+            return made;
+        }
+        self.silent += 1;
+        if made.is_ok() && self.silent <= if self.works { MOST_SILENT } else { NEVER_ANSWERED } {
+            return made;
+        }
+        if self.works {
+            return Err(E_FAIL.into());
+        }
+        *self = Self::open(camera, self.next)?;
+        Ok(Vec::new())
     }
 
     fn has_room(&self) -> bool {
@@ -696,7 +805,7 @@ impl Encoder {
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(time)?;
             sample.SetSampleDuration(FRAME)?;
-            self.transform.ProcessInput(0, &sample, 0)?;
+            self.transform.ProcessInput(self.streams.0, &sample, 0)?;
         }
         self.wanted -= 1;
         self.waiting += 1;
@@ -720,7 +829,7 @@ impl Encoder {
 
     fn picture(&mut self) -> Result<Option<Piece>> {
         unsafe {
-            let mut made = [MFT_OUTPUT_DATA_BUFFER::default()];
+            let mut made = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: self.streams.1, ..Default::default() }];
             let mut status = 0;
             let result = self.transform.ProcessOutput(0, &mut made, &mut status);
             let [mut made] = made;
@@ -728,7 +837,7 @@ impl Encoder {
             ManuallyDrop::drop(&mut made.pEvents);
             match result {
                 Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
-                    self.transform.SetOutputType(0, &self.transform.GetOutputAvailableType(0, 0)?, 0)?;
+                    self.transform.SetOutputType(self.streams.1, &self.transform.GetOutputAvailableType(self.streams.1, 0)?, 0)?;
                     return Ok(None);
                 }
                 result => result?,
@@ -736,7 +845,7 @@ impl Encoder {
             self.waiting = self.waiting.saturating_sub(1);
             let sample = sample.ok_or(Error::from(E_FAIL))?;
             if self.format.header.is_empty()
-                && let Ok(about) = self.transform.GetOutputCurrentType(0)
+                && let Ok(about) = self.transform.GetOutputCurrentType(self.streams.1)
                 && let Ok(size) = about.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER)
             {
                 let mut header = vec![0; size as usize];
@@ -1051,6 +1160,85 @@ mod tests {
         assert_eq!(mix(&mut lines).last(), Some(&i16::MAX));
     }
 
+    #[test]
+    fn big_screens_are_made_smaller_and_keep_their_shape() {
+        let sizes = [(1920, 1080), (1367, 769), (3840, 2160), (5120, 1440), (7680, 4320), (1440, 5120)].map(clip_size);
+        assert_eq!(sizes, [(1920, 1080), (1366, 768), (3840, 2160), (4096, 1152), (4096, 2304), (1152, 4096)]);
+    }
+
+    #[test]
+    fn only_another_or_a_turned_screen_is_a_new_one() {
+        let named = |letter: u16, turned| {
+            let mut about = DXGI_OUTPUT_DESC { Rotation: turned, ..Default::default() };
+            about.DeviceName[0] = letter;
+            about
+        };
+        let usual = named(1, DXGI_MODE_ROTATION_IDENTITY);
+        // A game with its own resolution is still the same one.
+        let smaller = DXGI_OUTPUT_DESC { DesktopCoordinates: RECT { right: 800, bottom: 600, ..Default::default() }, ..usual };
+        assert!(is_same_screen(&usual, &smaller));
+        assert!(!is_same_screen(&usual, &named(2, DXGI_MODE_ROTATION_IDENTITY)));
+        assert!(!is_same_screen(&usual, &named(1, DXGI_MODE_ROTATION_ROTATE90)));
+    }
+
+    // Starts with the one Windows picks, which never answers on some AMD chips, and has to end up with one that does.
+    #[test]
+    #[ignore = "uses the graphics chip"]
+    fn a_silent_encoder_makes_room_for_the_next() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
+        }
+        let camera = Camera::open().unwrap();
+        let listed = listed_encoders(&camera.chip).unwrap();
+        println!("own {}, listed {}", own_encoder(&camera.chip).is_some(), listed.len());
+        let picked = unsafe { listed[0].ActivateObject() }.unwrap();
+        let mut encoder = Encoder::start(&camera, picked, 0).unwrap();
+        let (start, mut made) = (now(), 0);
+        while made < 10 && now() - start < 10 * SECOND {
+            let is_due = encoder.has_room();
+            made += encoder.work(&camera, is_due, now()).unwrap().len();
+            thread::sleep(Duration::from_millis(33));
+        }
+        println!("{made} made after {:.1} s, changed encoder {}", (now() - start) as f64 / SECOND as f64, encoder.next > 0);
+        assert!(made >= 10);
+    }
+
+    // Red at the top left of a screen that was turned to the right is at its bottom left as it was built.
+    #[test]
+    #[ignore = "uses the graphics chip"]
+    fn a_turned_screen_is_the_right_way_up_in_a_clip() {
+        let (chip, ..) = main_screen().unwrap();
+        let (device, context) = open_chip(&chip).unwrap();
+        let video: ID3D11VideoContext1 = context.cast().unwrap();
+        let (width, height) = (640usize, 320usize);
+        for (turned, bright) in [(DXGI_MODE_ROTATION_IDENTITY, (0, 0)), (DXGI_MODE_ROTATION_ROTATE90, (0, 1)), (DXGI_MODE_ROTATION_ROTATE180, (1, 1)), (DXGI_MODE_ROTATION_ROTATE270, (1, 0))] {
+            let clip = if is_on_its_side(turned) { (height, width) } else { (width, height) };
+            let lens = Lens::new(&device, &video, (width as u32, height as u32), turned, (clip.0 as u32, clip.1 as u32)).unwrap();
+            let is_bright = |x: usize, y: usize| (x * 2 / width, y * 2 / height) == bright;
+            let pixels: Vec<u32> = (0..width * height).map(|at| if is_bright(at % width, at / width) { u32::MAX } else { 0xFF00_0000 }).collect();
+            unsafe {
+                context.UpdateSubresource(&lens.shown, 0, None, pixels.as_ptr().cast(), width as u32 * 4, 0);
+                let (picture, view) = &lens.pool[0];
+                let mut stream = D3D11_VIDEO_PROCESSOR_STREAM { Enable: true.into(), pInputSurface: ManuallyDrop::new(Some(lens.input.clone())), ..Default::default() };
+                video.VideoProcessorBlt(&lens.processor, view, 0, std::slice::from_ref(&stream)).unwrap();
+                ManuallyDrop::drop(&mut stream.pInputSurface);
+                let mut about = D3D11_TEXTURE2D_DESC::default();
+                picture.GetDesc(&mut about);
+                (about.Usage, about.BindFlags, about.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+                let mut tray = None;
+                device.CreateTexture2D(&about, None, Some(&mut tray)).unwrap();
+                let tray = tray.unwrap();
+                context.CopyResource(&tray, picture);
+                let mut read = D3D11_MAPPED_SUBRESOURCE::default();
+                context.Map(&tray, 0, D3D11_MAP_READ, 0, Some(&mut read)).unwrap();
+                let seen = [(1, 1), (3, 1), (1, 3), (3, 3)].map(|(x, y)| *read.pData.cast::<u8>().add(clip.1 * y / 4 * read.RowPitch as usize + clip.0 * x / 4) > 128);
+                context.Unmap(&tray, 0);
+                assert_eq!(seen, [true, false, false, false], "{turned:?}");
+            }
+        }
+    }
+
     // A made-up picture goes the whole way into a clip, never the real screen.
     #[test]
     #[ignore = "uses the graphics chip"]
@@ -1069,7 +1257,7 @@ mod tests {
         };
         let pixels: Vec<u32> = (0..width * height).map(color).collect();
         unsafe { camera.context.UpdateSubresource(&camera.lens.shown, 0, None, pixels.as_ptr().cast(), width as u32 * 4, 0) };
-        let mut encoder = Encoder::open(&camera).unwrap();
+        let mut encoder = Encoder::open(&camera, 0).unwrap();
         let (sender, receiver) = channel();
         let mut made = 0;
         for _ in 0..90 {
@@ -1108,7 +1296,7 @@ mod tests {
         let mut camera = Camera::open().unwrap();
         let (width, height) = (camera.width as usize, camera.height as usize);
         let shade = |turn: usize| (turn * 37 % 256) as u8;
-        let mut encoder = Encoder::open(&camera).unwrap();
+        let mut encoder = Encoder::open(&camera, 0).unwrap();
         let (sender, receiver) = channel();
         let (mut fed, mut made) = (0, 0);
         let end = now() + 20 * SECOND;
@@ -1207,7 +1395,7 @@ mod tests {
             MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
         }
         let mut camera = Camera::open().unwrap();
-        let mut encoder = Encoder::open(&camera).unwrap();
+        let mut encoder = Encoder::open(&camera, 0).unwrap();
         let (start, mut fed, mut pieces) = (now(), Vec::new(), VecDeque::new());
         let mut slowest = 0;
         while now() - start < 6 * SECOND {

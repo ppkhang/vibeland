@@ -1404,6 +1404,15 @@ impl App {
                     "The recording stopped, is the disk full?"
                 }
                 recorder::News::NoMicrophone => "Couldn't use your microphone",
+                recorder::News::NoEncoder => {
+                    self.record(false);
+                    self.keep_last_seconds(false);
+                    // Off until the next start or the next click, the setting stays as it is.
+                    self.wants_last = false;
+                    self.options.trouble = Some("This PC has no video encoder to record with");
+                    self.redraw_options();
+                    "This PC has no video encoder to record with"
+                }
                 recorder::News::Broken => {
                     // Trying again by itself is not news every time.
                     let is_old = !self.recorder.records && self.broke_at.is_some_and(|since| since.elapsed() < 2 * MEND_TIME);
