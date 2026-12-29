@@ -131,6 +131,12 @@ impl Recorder {
         self.ending.drain(..).for_each(|worker| drop(worker.join()));
     }
 
+    // Both at once, or the one still wanted would start it all over.
+    pub fn give_up(&mut self) {
+        (self.keeps, self.records) = (false, false);
+        self.tell(Order::Record(false));
+    }
+
     // Nothing runs until there is something to record, and everything ends with the last of it.
     fn tell(&mut self, order: Order) {
         if self.worker.as_ref().is_some_and(|(_, worker)| worker.is_finished()) {
@@ -283,7 +289,8 @@ fn film(orders: &Receiver<Order>, heard: &Receiver<Piece>, window: isize, writer
             return Ok(());
         }
         let time = now();
-        let is_due = encoder.has_room() && (camera.look()? || time - fed_at >= CALM);
+        // A new encoder may want a few pictures before its first answer, and a calm screen alone gives too few.
+        let is_due = encoder.has_room() && (camera.look()? || !encoder.works || time - fed_at >= CALM);
         // Another main screen has another size, so it gets a file of its own too.
         if camera.is_stale
             && let Ok(other) = Camera::open()
@@ -359,6 +366,7 @@ struct Camera {
     // It shows a screen that isn't the main one any more, or that was turned.
     is_stale: bool,
     refused: u32,
+    was_open: bool,
     width: u32,
     height: u32,
     screen: Option<IDXGIOutputDuplication>,
@@ -449,6 +457,7 @@ impl Camera {
                 about,
                 is_stale: false,
                 refused: 0,
+                was_open: false,
                 width,
                 height,
                 screen: None,
@@ -471,7 +480,8 @@ impl Camera {
             // Always, if Windows runs the island on another chip than the one of the screen. Better no clip than a black one.
             let is_refused = opened.as_ref().is_err_and(|problem| problem.code() == DXGI_ERROR_UNSUPPORTED);
             self.refused = if is_refused { self.refused + 1 } else { 0 };
-            if self.refused > MOST_REFUSED {
+            self.was_open |= opened.is_ok();
+            if self.refused > MOST_REFUSED && !self.was_open {
                 return Err(E_FAIL.into());
             }
             self.screen = opened.ok();
@@ -782,7 +792,8 @@ impl Encoder {
         if self.works {
             return Err(E_FAIL.into());
         }
-        *self = Self::open(camera, self.next)?;
+        // With none left, the next try begins with the first one again.
+        *self = Self::open(camera, self.next).inspect_err(|_| WORKED.store(0, Ordering::Relaxed))?;
         Ok(Vec::new())
     }
 
