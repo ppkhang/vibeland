@@ -86,6 +86,14 @@ If copying fails with "in use", it still runs.
 
 There is no installer, and nothing else to change in Windows.
 
+## Updates
+
+The Vibeland that people download updates itself once a day, from the releases on GitHub. The one you build doesn't: `FROM` in `src/update.rs` is empty unless `VIBELAND_UPDATES` is set while building. So nothing you change gets replaced, and there is no row for it in the settings.
+
+It also means that new versions don't come by themselves anymore. Tell the person that.
+
+For updates from your own fork, set `VIBELAND_UPDATES` to the address of its latest release, like `https://api.github.com/repos/<owner>/<repo>/releases/latest`. It takes a file called Vibeland.exe from there when the number in the tag is higher than the version in `Cargo.toml`.
+
 ## Undo
 
 | What | How |

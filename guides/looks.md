@@ -20,7 +20,7 @@ Colors are written as `0xRRGGBB`. Opacity is added with `fade`, from 0 to 1. `mi
 | People without a picture | `PEOPLE_COLORS` |
 | Ground of the light look | `LIGHT` |
 | Ground of the dark look | `base` in `draw`: the 0 is black |
-| Settings window | `GROUND` in `src/options.rs`: dark first, then light |
+| Settings window | `GROUND` in `src/options.rs`: dark first, then light. With the glass background it is glass too, and `SOFT` there says how blurred |
 
 To use one fixed color instead of the one from the cover, look in `draw` for the line that starts with `let accent` and give it your color.
 

@@ -29,6 +29,7 @@ The same settings, and two more, are in `settings.txt` in `%LOCALAPPDATA%\Vibela
 | `agent = claude` | claude, codex, gemini, command | claude |
 | `agent command = ollama run llama3.2` | Used while `agent` is command | none |
 | `buddy = on` | on, off | on |
+| `update by itself = on` | on, off. Only for the downloaded Vibeland | on |
 | `clip seconds = 10` | 10, 20, 30 | 10 |
 | `keep last seconds = off` | on, off | off |
 | `keep what I copy = off` | on, off | off |

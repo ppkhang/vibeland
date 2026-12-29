@@ -6,9 +6,9 @@ use std::path::Path;
 // Written by the app or the build, so they are not in this folder.
 const WRITTEN: [&str; 7] = ["settings.txt", "shelf.txt", "buddy.txt", "BUDDY.md", "target", ".exe", "Cargo.toml"];
 // From Windows, Rust or its crates. The code still has to use them.
-const ELSEWHERE: [&str; 21] = [
+const ELSEWHERE: [&str; 22] = [
     "HWND", "WM_APP", "WM_TIMER", "WM_HOTKEY", "WM_MOUSEMOVE", "WM_KILLFOCUS", "RegisterHotKey", "UnregisterHotKey", "SetCapture", "MOD_NOREPEAT",
-    "MOD_ALT", "VK_F10", "CoInitializeEx", "None", "String", "Option", "windows", "clamp", "windres", "unwrap_or", "println",
+    "MOD_ALT", "VK_F10", "CoInitializeEx", "None", "String", "Option", "windows", "clamp", "windres", "unwrap_or", "println", "VIBELAND_UPDATES",
 ];
 // Made up in the guides, for the examples.
 const EXAMPLES: [&str; 5] = ["Water", "water", "src/water.rs", "draw_water", "dots = off"];

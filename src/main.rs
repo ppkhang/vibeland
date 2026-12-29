@@ -35,6 +35,7 @@ mod screen;
 mod settings;
 mod shelf;
 mod shrinker;
+mod update;
 mod volume;
 
 use std::f32::consts::TAU;
@@ -56,7 +57,7 @@ use agent::Agent;
 use claude::News;
 use clawd::Busy;
 use discord::{EMOJI_ADDRESS, Person, Ping, Request, VOICE, Voice};
-use glass::{LiveGlass, Pane, live_tone};
+use glass::{FROST, LiveGlass, Pane, live_tone};
 use media::{CURRENT, Command, Snapshot};
 use motion::{Spring, mix};
 use screen::{
@@ -899,6 +900,10 @@ impl App {
 
     fn check_health(&mut self) {
         self.update_keeping();
+        // A game gets the whole connection.
+        if settings::now().updates && !matches!(self.presence, Presence::Strip | Presence::Hidden) {
+            update::look();
+        }
         self.health.check();
         // It is told on the shelf.
         let trouble = self.health.trouble().filter(|_| is_shown(Tab::Shelf));
@@ -2230,7 +2235,7 @@ impl App {
         }
     }
     fn start_glass(&mut self) {
-        let clear = settings::now().glass && self.live_glass.as_ref().is_some_and(|glass| glass.see_through(self.window));
+        let clear = settings::now().glass && self.live_glass.as_ref().is_some_and(|glass| glass.see_through(&mut [self.window]));
         if clear && !self.glass_on {
             self.glass_on = true;
             self.look_behind();
@@ -2270,7 +2275,7 @@ impl App {
         let Some(glass) = &mut self.live_glass else {
             return false;
         };
-        let mut changed = glass.look_behind(left, clear);
+        let mut changed = glass.look_behind((left, 0), if clear { 0 } else { FROST });
         let limit = if self.ink.target > 0.0 { DIM } else { BRIGHT };
         let ink = if glass.brightness() > limit { 1.0 } else { 0.0 };
         if ink != self.ink.target {
@@ -4136,8 +4141,8 @@ fn run() {
 }
 
 fn main() -> Result<()> {
+    let instance = unsafe { CreateMutexW(None, true, cast::INSTANCE)? };
     unsafe {
-        let _instance = CreateMutexW(None, true, cast::INSTANCE)?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return Ok(());
         }
@@ -4305,6 +4310,7 @@ fn main() -> Result<()> {
     }
     run();
     agent::stop();
+    update::end(instance);
     unsafe { TerminateProcess(GetCurrentProcess(), 0) }
 }
 

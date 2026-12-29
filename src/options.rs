@@ -10,6 +10,7 @@ use windows::core::{PCWSTR, w};
 
 use crate::agent::Agent;
 use crate::settings::Look;
+use crate::update::State;
 use crate::*;
 
 const TOPICS: [(Topic, &str, &str); 6] = [
@@ -37,6 +38,9 @@ const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_SYSMENU.0 | WS_MINIMIZE
 const TAB_KEY: u16 = 9;
 const LONGEST_FIELD: usize = 200;
 const LONGEST_COMMAND: usize = 2000;
+// More blur than the island, because there is more to read.
+const SOFT: f32 = 7.0;
+const LOOK_TIMER: usize = 1;
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const COLORS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
@@ -82,6 +86,8 @@ pub enum Choice {
     Glass,
     Look(Look),
     Start,
+    Updates,
+    Restart,
     Tab(Tab),
     Agent(Agent),
     Install(Agent),
@@ -99,13 +105,16 @@ pub enum Choice {
 pub struct Options {
     // Only while it is open.
     window: Option<(HWND, Canvas)>,
+    glass: Option<LiveGlass>,
+    looked_at: Option<Instant>,
+    changed_at: Option<Instant>,
     topic: Topic,
     filling: Option<(Field, Vec<u16>)>,
     pub trouble: Option<&'static str>,
     // What the mouse is on or Tab went to.
     lit: Option<Choice>,
     pressed: Option<Choice>,
-    // The plain light look, only while there is no glass.
+    // Dark letters: the light look, or glass over something bright.
     pub is_light: bool,
     starts: bool,
     // Which of them are on this computer.
@@ -231,6 +240,15 @@ extern "system" fn options_proc(window: HWND, message: u32, wparam: WPARAM, lpar
         WM_CHAR => {
             with_app(|app| app.type_option(wparam.0 as u16));
         }
+        WM_TIMER => {
+            with_app(App::look_behind_options);
+        }
+        WM_MOVE => {
+            with_app(|app| {
+                // The timer looks again. A look for every step would make it stutter.
+                app.options.changed_at = app.options.changed_at.map(|_| Instant::now());
+            });
+        }
         // Something may have been installed in the meantime.
         WM_SETFOCUS => {
             with_app(|app| {
@@ -246,6 +264,7 @@ extern "system" fn options_proc(window: HWND, message: u32, wparam: WPARAM, lpar
             with_app(|app| {
                 if let Ok(canvas) = Canvas::new(SIZE.0, SIZE.1, (wparam.0 & 0xFFFF) as f32 / 96.0) {
                     app.options.window = Some((window, canvas));
+                    app.set_options_glass();
                 }
             });
             let _ = unsafe { SetWindowPos(window, None, area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE) };
@@ -268,11 +287,21 @@ impl App {
         items.push(Item::new(Rect::new(RIGHT - 26.0, BODY.y + 10.0, 26.0, 26.0), "\u{E8BB}", Kind::Link, Some(Choice::Close)));
         match topic {
             Topic::Look => {
-                items.extend([card(TOP, 2), Item::new(row(TOP, 0), "Background", Kind::Words(""), None)]);
+                let is_ready = update::state() == State::Ready;
+                let rows = 2 + update::is_possible() as usize + is_ready as usize;
+                items.extend([card(TOP, rows), Item::new(row(TOP, 0), "Background", Kind::Words(""), None)]);
                 let look = |text, wide, look| (text, wide, !now.glass && now.look == look, Choice::Look(look));
                 let glass = ("Glass", 54.0, now.glass, Choice::Glass);
                 items.extend(picks(row(TOP, 0), &[glass, look("Dark", 48.0, Look::Dark), look("Light", 50.0, Look::Light), look("Like Windows", 94.0, Look::Windows)]));
                 items.push(switch(row(TOP, 1), "Start with Windows", self.options.starts, Choice::Start));
+                if update::is_possible() {
+                    let more = if update::state() == State::Stuck { "Couldn't, is the folder it's in read-only?" } else { concat!("This is version ", env!("CARGO_PKG_VERSION")) };
+                    items.push(switch(row(TOP, 2), "Update by itself", now.updates, Choice::Updates).about(more));
+                }
+                if is_ready {
+                    items.push(Item::new(row(TOP, 3), "A new version is ready", Kind::Words(""), None).about("It's used from the next start"));
+                    items.push(Item::new(end(row(TOP, 3), 70.0, 26.0), "Restart", Kind::Button, Some(Choice::Restart)));
+                }
             }
             Topic::Tabs => {
                 items.push(card(TOP, TABS.len()));
@@ -351,6 +380,7 @@ impl App {
         match self.options.lit {
             Some(Choice::Fill(Field::Command)) => "Gets the question as text and answers in text",
             Some(Choice::Find(_)) => "Make one there, redirect to http://127.0.0.1:8000/callback",
+            Some(Choice::Restart) if !self.notes.is_empty() => "Sticky notes on the shelf don't survive a restart",
             _ if self.options.filling.is_some() => "Enter to save it, Esc to leave it",
             _ => "",
         }
@@ -360,7 +390,8 @@ impl App {
         let Some((_, canvas)) = &self.options.window else {
             return;
         };
-        let is_light = self.options.is_light;
+        // Plain until it has seen what is behind it.
+        let (is_light, glass) = (self.options.is_light, self.options.glass.as_ref().filter(|_| self.options.changed_at.is_some()));
         let pick = |(dark, light): (u32, u32)| if is_light { light } else { dark };
         let ink = |strength: f32| fade(pick((WHITE, DARK)), strength);
         let on_lit = fade(pick((DARK, WHITE)), 1.0);
@@ -369,8 +400,12 @@ impl App {
             let shadow = Rect::new(BODY.x - grow, BODY.y - grow + 4.0, BODY.w + 2.0 * grow, BODY.h + 2.0 * grow);
             canvas.fill(shadow, CORNER + grow, fade(0, 0.025));
         }
-        canvas.fill(BODY, CORNER, fade(mix_color(pick(GROUND), pick((WHITE, DARK)), 0.12), 1.0));
-        canvas.fill(Rect::new(BODY.x + 1.0, BODY.y + 1.0, BODY.w - 2.0, BODY.h - 2.0), CORNER - 1.0, fade(pick(GROUND), 1.0));
+        if let Some(glass) = glass {
+            canvas.picture(&glass.picture, BODY, CORNER, 1.0);
+        } else {
+            canvas.fill(BODY, CORNER, fade(mix_color(pick(GROUND), pick((WHITE, DARK)), 0.12), 1.0));
+            canvas.fill(Rect::new(BODY.x + 1.0, BODY.y + 1.0, BODY.w - 2.0, BODY.h - 2.0), CORNER - 1.0, fade(pick(GROUND), 1.0));
+        }
         let title = TOPICS.into_iter().find(|(topic, ..)| *topic == self.options.topic).map_or("", |(.., title)| title);
         canvas.text(title, BOLD, 13.0, ink(0.9), Rect::new(LEFT + 2.0, BODY.y + 12.0, RIGHT - LEFT - 40.0, 22.0), Align::Left);
         let below = Rect::new(LEFT + 2.0, BODY.y + BODY.h - 28.0, RIGHT - LEFT, 20.0);
@@ -401,7 +436,7 @@ impl App {
                     canvas.text(&text, if is_open { BOLD } else { TEXT }, 14.0, ink(if is_open || is_lit { 1.0 } else { 0.8 }), line, Align::Left);
                 }
                 Kind::Card(rows) => {
-                    canvas.fill(area, 12.0, if is_light { fade(WHITE, 1.0) } else { ink(0.05) });
+                    canvas.fill(area, 12.0, if is_light { fade(WHITE, if glass.is_some() { 0.35 } else { 1.0 }) } else { ink(0.05) });
                     for number in 1..rows {
                         canvas.fill(Rect::new(area.x + PAD, area.y + ROW * number as f32, area.w - 2.0 * PAD, 1.0), 0.0, ink(0.07));
                     }
@@ -470,6 +505,7 @@ impl App {
         self.options.trouble = None;
         if self.options.window.is_none() {
             self.options.window = self.new_options().ok();
+            self.set_options_glass();
         }
         self.redraw_options();
         if let Some((window, _)) = self.options.window {
@@ -510,8 +546,46 @@ impl App {
     fn close_options(&mut self) {
         self.save_field();
         if let Some((window, _)) = self.options.window.take() {
+            self.options.glass = None;
             let _ = unsafe { DestroyWindow(window) };
         }
+    }
+
+    // On or off, whichever the settings say.
+    fn set_options_glass(&mut self) {
+        self.options.glass = None;
+        let Some((window, canvas)) = self.options.window.as_ref().filter(|_| settings::now().glass) else {
+            return;
+        };
+        let size = |length: f32| (length * canvas.scale()).round() as i32;
+        self.options.glass = LiveGlass::new(size(BODY.w), size(BODY.h)).ok().filter(|glass| glass.see_through(&mut [*window, self.window]));
+        unsafe { SetTimer(Some(*window), LOOK_TIMER, 2 * GLASS_INTERVAL_MS, None) };
+        (self.options.looked_at, self.options.changed_at) = (None, None);
+        self.look_behind_options();
+    }
+
+    fn look_behind_options(&mut self) {
+        if self.is_hidden() || self.is_strip() {
+            return;
+        }
+        let Options { window: Some((window, canvas)), glass: Some(glass), is_light, looked_at, changed_at, .. } = &mut self.options else {
+            return;
+        };
+        let is_still = changed_at.is_some_and(|at| at.elapsed() > STILL_AFTER) && looked_at.is_some_and(|at| at.elapsed() < STILL_CHECK);
+        if is_still || unsafe { IsIconic(*window) }.as_bool() {
+            return;
+        }
+        *looked_at = Some(Instant::now());
+        let (mut area, scale) = (RECT::default(), canvas.scale());
+        let _ = unsafe { GetWindowRect(*window, &mut area) };
+        let spot = (area.left + (BODY.x * scale).round() as i32, area.top + (BODY.y * scale).round() as i32);
+        if !glass.look_behind(spot, (SOFT * scale) as usize) {
+            return;
+        }
+        *changed_at = *looked_at;
+        *is_light = glass.brightness() > if *is_light { DIM } else { BRIGHT };
+        glass.paint(&Pane { body: Rect::new(0.0, 0.0, BODY.w, BODY.h), corner: CORNER, flare: 0.0, scale }, live_tone(false, *is_light));
+        self.redraw_options();
     }
 
     pub fn redraw_options(&self) {
@@ -581,6 +655,17 @@ impl App {
                     self.options.trouble = Some("Windows wouldn't let me change that");
                 }
                 self.options.starts = starts_with_windows();
+            }
+            Choice::Updates => drop(self.change("update by itself", on(!now.updates))),
+            Choice::Restart => {
+                let is_saving = self.packing > 0 || self.editor.as_ref().is_some_and(|editor| editor.percent.is_some());
+                if self.recorder.records || is_saving {
+                    self.options.trouble = Some(if is_saving { "Still saving a file, try again in a moment" } else { "Stop the recording first" });
+                } else {
+                    update::start_again();
+                    // Later, because closing needs the app for itself.
+                    let _ = unsafe { PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
             }
             Choice::Tab(tab) => self.toggle_tab(tab),
             Choice::Agent(agent) => {
@@ -728,6 +813,7 @@ impl App {
 
     // Puts on what was chosen, also while the island is open.
     fn look_changed(&mut self) {
+        self.set_options_glass();
         self.see_look();
         if settings::now().glass {
             if self.live_glass.is_none() {
@@ -743,6 +829,9 @@ impl App {
 
     pub fn see_look(&mut self) {
         let now = settings::now();
+        if self.options.glass.is_some() {
+            return;
+        }
         self.options.is_light = !now.glass && (now.look == Look::Light || now.look == Look::Windows && windows_is_light());
         self.redraw_options();
     }

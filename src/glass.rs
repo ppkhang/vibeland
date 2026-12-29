@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ops::Range;
+use std::sync::Once;
 use std::thread;
 
 use windows::Win32::Foundation::{HWND, RECT};
@@ -18,7 +19,7 @@ const REFRACTION: f32 = 1.5;
 const SPLIT: [f32; 3] = [1.015, 1.0, 0.985];
 const TAPS: [f32; 4] = [-0.375, -0.125, 0.125, 0.375];
 const EDGE_FROST: f32 = 0.12;
-const FROST: usize = 2;
+pub const FROST: usize = 2;
 const RIM: f32 = 0.4;
 const HOLLOW: f32 = 0.55;
 const HOLLOW_TOP: f32 = 0.3;
@@ -175,6 +176,7 @@ struct Spot {
 pub struct Pane {
     pub body: Rect,
     pub corner: f32,
+    // Where it hangs from the top of the screen. Without one it is a window, round at the top too.
     pub flare: f32,
     pub scale: f32,
 }
@@ -191,7 +193,8 @@ impl Pane {
             return ((distance - self.flare).min(corner), (outward / distance, rise / distance));
         }
         let across = x - x.clamp(corner, (self.body.w - corner).max(corner));
-        let down = (y - (self.body.h - corner)).max(0.0);
+        let up = if self.flare == 0.0 { (y - corner).min(0.0) } else { 0.0 };
+        let down = (y - (self.body.h - corner)).max(up);
         let distance = across.hypot(down);
         let normal = if distance > 0.0 { (across / distance, down / distance) } else { (0.0, 0.0) };
         (corner - distance, normal)
@@ -265,7 +268,7 @@ impl Pane {
                 grid.spot((x - area.x) / area.w, (y - area.y) / area.h)
             };
             let lit = lit(normal);
-            let below_top = (top / 24.0).clamp(0.0, 1.0);
+            let below_top = if self.flare == 0.0 { 1.0 } else { (top / 24.0).clamp(0.0, 1.0) };
             let taps = TAPS.map(|tap| tap / self.scale).map(|tap| (tap, bend_at(depth + tap)));
             spots.push(Spot {
                 x,
@@ -407,7 +410,7 @@ pub struct LiveGlass {
     backdrop: Backdrop,
     center: Option<(Tone, Grid)>,
     spots: Option<(Pane, Vec<Vec<Spot>>)>,
-    clear: bool,
+    softness: usize,
     host: HWND,
     magnifier: HWND,
     width: i32,
@@ -422,7 +425,11 @@ impl LiveGlass {
             CreateWindowExW(style, kind, title, looks, 0, 0, width, height, parent, None, None, None)
         };
         unsafe {
-            MagInitialize().ok()?;
+            // Never ended, because the island and the settings can both have glass.
+            static READY: Once = Once::new();
+            READY.call_once(|| {
+                let _ = MagInitialize();
+            });
             let host = window(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("Static"), w!(""), WS_POPUP, None)?;
             let magnifier = window(Default::default(), w!("Magnifier"), w!(""), WS_CHILD, Some(host))?;
             let glass = Self {
@@ -435,7 +442,7 @@ impl LiveGlass {
                 },
                 center: None,
                 spots: None,
-                clear: false,
+                softness: 0,
                 host,
                 magnifier,
                 width,
@@ -446,23 +453,23 @@ impl LiveGlass {
         }
     }
 
-    pub fn see_through(&self, mut island: HWND) -> bool {
-        unsafe { MagSetWindowFilterList(self.magnifier, MW_FILTERMODE_EXCLUDE, 1, &mut island) }.as_bool()
+    pub fn see_through(&self, windows: &mut [HWND]) -> bool {
+        unsafe { MagSetWindowFilterList(self.magnifier, MW_FILTERMODE_EXCLUDE, windows.len() as i32, windows.as_mut_ptr()) }.as_bool()
     }
 
-    pub fn look_behind(&mut self, left: i32, clear: bool) -> bool {
-        let area = RECT { left, top: 0, right: left + self.width, bottom: self.height };
+    pub fn look_behind(&mut self, (left, top): (i32, i32), softness: usize) -> bool {
+        let area = RECT { left, top, right: left + self.width, bottom: top + self.height };
         BEHIND.with_borrow_mut(Vec::clear);
         let _ = unsafe { MagSetWindowSource(self.magnifier, area) };
         BEHIND.with_borrow(|behind| {
             let seen = &mut self.backdrop.sharp.colors;
-            if behind.len() != seen.len() || (behind == seen && clear == self.clear) {
+            if behind.len() != seen.len() || (behind == seen && softness == self.softness) {
                 return false;
             }
             seen.clone_from(behind);
             self.center = None;
-            self.clear = clear;
-            self.backdrop.soft.blur_from(&self.backdrop.sharp, if clear { 0 } else { FROST });
+            self.softness = softness;
+            self.backdrop.soft.blur_from(&self.backdrop.sharp, softness);
             true
         })
     }
@@ -528,7 +535,6 @@ impl Drop for LiveGlass {
     fn drop(&mut self) {
         unsafe {
             let _ = DestroyWindow(self.host);
-            let _ = MagUninitialize();
         }
     }
 }
@@ -585,6 +591,14 @@ mod tests {
         assert!(pane.edge(390.0, 0.2).0 > 0.0 && pane.edge(390.0, 12.0).0 < 0.0);
         assert_eq!(pane.edge(0.0, 60.0), (0.0, (-1.0, 0.0)));
         assert_eq!(pane.edge(190.0, 186.0), (0.0, (0.0, 1.0)));
+    }
+
+    #[test]
+    fn a_window_of_glass_is_round_on_all_sides() {
+        let pane = Pane { body: Rect::new(0.0, 0.0, 530.0, 384.0), corner: 18.0, flare: 0.0, scale: 1.0 };
+        assert_eq!((pane.edge(265.0, 0.0), pane.edge(265.0, 384.0)), ((0.0, (0.0, -1.0)), (0.0, (0.0, 1.0))));
+        assert!([(0.0, 0.0), (530.0, 0.0), (0.0, 384.0), (530.0, 384.0)].iter().all(|(x, y)| pane.edge(*x, *y).0 < -7.0));
+        assert_eq!(pane.edge(265.0, 190.0).0, 18.0);
     }
 
     #[test]

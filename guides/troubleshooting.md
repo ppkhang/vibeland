@@ -30,6 +30,7 @@ A new file in `src` has to be named in [code-map.md](code-map.md). The test asks
 |---|---|
 | Nothing starts | One is already running. Only one can. Or the island is hidden behind a fullscreen game |
 | It starts, but shows the old version | Another copy started, for example with Windows. Look in Task Manager where it is: right click, Open file location |
+| A new version doesn't come | Only the downloaded one updates itself, after a minute and then once a day, and never during a game. It is used from the next start |
 | Ask isn't there | It is off at first. Settings > Ask |
 | The new tab isn't there | Is it in `TABS`? Is it under `hidden tabs` in `settings.txt`? Discord only shows with an id |
 | The button shows, but does nothing | `control_at` doesn't find it, or `mouse_up` sends it to the player with its last arm. Mind that clicks are without `left`, drawing is with it |

@@ -11,13 +11,14 @@ One window, one big struct (`App` in `src/main.rs`), and a few threads that send
 | `src/settings.rs` | Reads and writes `settings.txt`. `settings::file` gives a path in the folder for its own files | everyone |
 | `src/bare.rs` | Name, icons, texts, the buddy in Ask, and hooks that do nothing here. Inside the code this module is called `cast` | main, options |
 | `src/canvas.rs` | Drawing: shapes, text, pictures. `Rect`, `fade`, `mix_color` | everything that draws |
-| `src/glass.rs` | The glass: looks at what is behind the island, blurs and bends it | main, artwork |
+| `src/glass.rs` | The glass: looks at what is behind the island, blurs and bends it | main, options, artwork |
 | `src/motion.rs` | `Spring` and `mix`, for everything that moves | main |
 | `src/emoji.rs` | Text with emojis in color | canvas |
 | `src/pixels.rs` | Small pixel art: `paint`, the zip box, the plaster | main, buddy |
 | `src/screen.rs` | What is in front: a game, a browser, the desktop. Decides `Presence` | main, activity |
 | `src/media.rs` | `Command`, and the song that plays: reads it from Windows and controls it. `pick` says which player, `PLAYER` in `src/bare.rs` can keep it to one | main, volume |
 | `src/artwork.rs` | The cover, its colors and its glass | main |
+| `src/update.rs` | Swaps in newer releases. Does nothing in a version you build yourself | main |
 | `src/volume.rs` | Volume of one program (`AppVolume`) | main |
 | `src/playlist.rs` | Adds the song to a Spotify playlist, through the web | main |
 | `src/discord.rs` | Calls, people, pings, through Discord's own pipe | main |
@@ -161,4 +162,5 @@ All in `%LOCALAPPDATA%\Vibeland`, unless it says otherwise. If there is a `setti
 | `BUDDY.md` | `write_guide` in `src/bare.rs` | The buddy guide, when the person asks for it |
 | Videos\Vibeland | `src/recorder.rs`, `film::copy` | Clips, and cuts of them |
 | Windows Credential Manager | `src/account.rs` | Sign-ins |
+| Next to the program, `.exe.old` | `swap` in `src/update.rs` | The version before an update. It goes once the new one has run for a minute |
 | Registry, Run | `start_with_windows` in `src/options.rs` | Start with Windows |

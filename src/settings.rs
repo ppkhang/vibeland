@@ -37,6 +37,7 @@ pub struct Settings {
     pub agent: Agent,
     pub agent_command: String,
     pub buddy: bool,
+    pub updates: bool,
 }
 
 pub fn now() -> &'static Settings {
@@ -98,6 +99,7 @@ impl Settings {
             agent: Agent::Claude,
             agent_command: String::new(),
             buddy: true,
+            updates: true,
         };
         // Notepad may put a mark in front of the first line.
         let lines = texts.iter().flat_map(|text| text.trim_start_matches('\u{feff}').lines());
@@ -134,6 +136,7 @@ impl Settings {
                 "agent" => settings.agent = Agent::ALL.into_iter().find(|agent| agent.key().eq_ignore_ascii_case(value)).unwrap_or(settings.agent),
                 "agent command" => settings.agent_command = value.into(),
                 "buddy" => settings.buddy = is_on(settings.buddy),
+                "update by itself" => settings.updates = is_on(settings.updates),
                 "hidden tabs" => settings.hidden_tabs = value.split(',').map(|tab| tab.trim().to_lowercase()).filter(|tab| !tab.is_empty()).collect(),
                 _ => {}
             }
@@ -179,6 +182,7 @@ mod tests {
         assert_eq!(Settings::read(&[own, "playlist ="]).playlist, "");
         let read = Settings::read(&["agent = Command\nagent command = a --b=\"c d\"\nbuddy = off", "agent = hal"]);
         assert_eq!((read.agent, read.agent_command.as_str(), read.buddy), (Agent::Other, "a --b=\"c d\"", false));
+        assert!(Settings::read(&[""]).updates && !Settings::read(&["Update by itself = off"]).updates);
     }
 
     #[test]
