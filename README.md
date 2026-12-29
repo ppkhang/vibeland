@@ -194,7 +194,7 @@ The guides are tested like the code: if one names a file or function that is gon
 ## Your data stays yours
 
 - No Vibeland account, no tracking.
-- It only goes online for what you set up: Spotify, Discord, or the AI you ask.
+- It only goes online for what you set up: Spotify, Discord, or the AI you ask. The downloaded one also asks GitHub once a day if there is a new version, and puts it in place for the next start. **Update by itself** in the settings turns that off.
 - Settings, shelf and buddy are in `%LOCALAPPDATA%\Vibeland`, clips in `Videos\Vibeland`. Sign-ins are kept by Windows, in Credential Manager.
 - With Claude in the Ask tab you get Clawd, who dresses for what you're doing. For that he looks at which programs are open and at the end of your latest Claude Code chats, to see if it's busy. That never leaves your PC.
 
