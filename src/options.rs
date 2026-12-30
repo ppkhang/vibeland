@@ -96,6 +96,7 @@ pub enum Choice {
     KeepLast,
     Seconds(i64),
     Copies,
+    Downloads,
     Fill(Field),
     // The page where the id comes from.
     Find(Field),
@@ -347,7 +348,9 @@ impl App {
             }
             Topic::Shelf => {
                 let is_on = now.catches_copies && is_shown(Tab::Shelf);
-                items.extend([card(TOP, 1), switch(row(TOP, 0), "Keep what I copy", is_on, Choice::Copies).about("Copied text turns into sticky notes")]);
+                items.extend([card(TOP, 2), switch(row(TOP, 0), "Keep what I copy", is_on, Choice::Copies).about("Copied text turns into sticky notes")]);
+                let is_on = now.catches_downloads && is_shown(Tab::Shelf);
+                items.push(switch(row(TOP, 1), "Show new downloads", is_on, Choice::Downloads).about("They stay on the shelf for a day"));
             }
             Topic::Accounts => {
                 items.push(card(TOP, 3));
@@ -691,12 +694,13 @@ impl App {
                 self.want_last(!is_on);
             }
             Choice::Seconds(seconds) => drop(self.change("clip seconds", &seconds.to_string())),
-            Choice::Copies => {
-                let is_on = now.catches_copies && is_shown(Tab::Shelf);
+            Choice::Copies | Choice::Downloads => {
+                let (name, is_on) = if choice == Choice::Copies { ("keep what I copy", now.catches_copies) } else { ("keep downloads", now.catches_downloads) };
+                let is_on = is_on && is_shown(Tab::Shelf);
                 if !is_shown(Tab::Shelf) {
                     self.toggle_tab(Tab::Shelf);
                 }
-                self.change("keep what I copy", on(!is_on));
+                self.change(name, on(!is_on));
             }
             Choice::Fill(field) => {
                 self.options.filling = Some((field, field.about().2.encode_utf16().collect()));

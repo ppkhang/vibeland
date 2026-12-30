@@ -884,6 +884,12 @@ impl App {
                     self.shelf.catch(file.clone());
                     self.notice(Moment::Caught(file));
                 }
+                Catch::Download(file) => {
+                    if settings::now().catches_downloads && is_shown(Tab::Shelf) {
+                        self.shelf.download(file.clone());
+                        self.notice(Moment::Caught(file));
+                    }
+                }
                 Catch::Made(before, files, news) => {
                     // The smaller one takes the place of the one it was made from.
                     before.iter().filter(|file| !files.contains(file)).for_each(|file| self.shelf.remove(file));
@@ -4285,6 +4291,8 @@ fn main() -> Result<()> {
             loudest: 0.001,
             beat: 0.0,
         }));
+        // Before anything saves the shelf again.
+        catcher::watch_downloads(window);
         with_app(|app| app.wake_up(RandomState::new().build_hasher().finish() as u32));
         with_app(|app| {
             app.change_presence(wanted_presence(false));

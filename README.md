@@ -49,7 +49,7 @@ Whatever is playing, from most players and browsers. Cover, title, play, skip, a
 
 ### 📎 Shelf
 
-The place for files that are on their way somewhere. Drag them to the top of the screen, let go, and drag them out again when you're ready.
+The place for files that are on their way somewhere. Drag them to the top of the screen, let go, and drag them out again when you're ready. It can also show what you just downloaded, for a day. That part is off until you turn it on.
 
 <img src="pictures/shelf.png" width="640" alt="Four files waiting on the shelf">
 

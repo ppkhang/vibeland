@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -30,6 +30,8 @@ const MOST_CAUGHT: usize = 3;
 const STALE_AFTER: u64 = 3 * 24 * 60 * 60;
 const DUSTY_AFTER: u64 = 24 * 60 * 60;
 const FRESH_TIME: u64 = 10;
+const DOWNLOAD_STAYS: u64 = 24 * 60 * 60;
+const DOWNLOADED: &str = "downloaded";
 
 pub static NEW_FILES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -51,13 +53,19 @@ pub struct Shelf {
     pub files: Vec<String>,
     held_since: HashMap<String, u64>,
     dusted: HashMap<String, u64>,
+    // Came by themselves and leave by themselves.
+    downloads: HashSet<String>,
 }
 
 impl Shelf {
     pub fn open(list: PathBuf) -> Self {
-        let mut shelf = Self { list, files: Vec::new(), held_since: HashMap::new(), dusted: HashMap::new() };
+        let mut shelf = Self { list, files: Vec::new(), held_since: HashMap::new(), dusted: HashMap::new(), downloads: HashSet::new() };
         for line in fs::read_to_string(&shelf.list).unwrap_or_default().lines() {
-            let (file, since) = line.split_once('\t').unwrap_or((line, ""));
+            let mut parts = line.split('\t');
+            let (file, since) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+            if parts.next() == Some(DOWNLOADED) {
+                shelf.downloads.insert(file.into());
+            }
             shelf.held_since.insert(file.into(), since.parse().unwrap_or_else(|_| now()));
             shelf.files.push(file.into());
         }
@@ -66,6 +74,7 @@ impl Shelf {
 
     pub fn add(&mut self, files: Vec<String>) {
         for file in files {
+            self.downloads.remove(&file);
             if !self.files.contains(&file) {
                 self.held_since.insert(file.clone(), now());
                 self.files.push(file);
@@ -74,7 +83,16 @@ impl Shelf {
         self.save();
     }
 
+    pub fn download(&mut self, file: String) {
+        if !self.files.contains(&file) {
+            self.add(vec![file.clone()]);
+            self.downloads.insert(file);
+            self.save();
+        }
+    }
+
     pub fn remove(&mut self, file: &str) {
+        self.downloads.remove(file);
         self.files.retain(|kept| kept != file);
         self.save();
     }
@@ -92,6 +110,7 @@ impl Shelf {
                 times.insert(renamed.clone(), time);
             }
         }
+        self.downloads.remove(file);
         self.save();
         Ok(renamed)
     }
@@ -127,14 +146,20 @@ impl Shelf {
 
     pub fn forget_missing(&mut self) {
         let before = self.files.len();
-        self.files.retain(|file| !is_gone(Path::new(file)));
+        let is_old = |file: &String| self.downloads.contains(file) && self.age(file) > DOWNLOAD_STAYS;
+        let left: Vec<_> = self.files.iter().filter(|file| !is_old(file) && !is_gone(Path::new(file))).cloned().collect();
+        self.files = left;
+        self.downloads.retain(|file| self.files.contains(file));
         if self.files.len() != before {
             self.save();
         }
     }
 
     fn save(&self) {
-        let line = |file: &String| format!("{file}\t{}", self.held_since.get(file).copied().unwrap_or_else(now));
+        let line = |file: &String| {
+            let since = self.held_since.get(file).copied().unwrap_or_else(now);
+            if self.downloads.contains(file) { format!("{file}\t{since}\t{DOWNLOADED}") } else { format!("{file}\t{since}") }
+        };
         let _ = fs::write(&self.list, self.files.iter().map(line).collect::<Vec<_>>().join("\n"));
     }
 }
@@ -440,6 +465,26 @@ mod tests {
         fs::write(&list, format!("C:\\a.txt\t{}", now() - STALE_AFTER - 60)).unwrap();
         let shelf = Shelf::open(list.clone());
         assert_eq!((shelf.files.as_slice(), shelf.has_stale()), ([r"C:\a.txt".to_string()].as_slice(), true));
+        fs::remove_file(list).unwrap();
+    }
+
+    #[test]
+    fn downloads_leave_after_a_day_unless_they_were_put_here() {
+        let list = std::env::temp_dir().join(format!("island-days-{}", std::process::id()));
+        let file = |name: &str| format!(r"\\?\Volume{{none}}\{name}");
+        let old = now() - DOWNLOAD_STAYS - 60;
+        let line = |name: &str, more: &str| format!("{}\t{old}{more}", file(name));
+        fs::write(&list, [line("mine", ""), line("old", "\tdownloaded"), line("kept", "\tdownloaded")].join("\n")).unwrap();
+        let mut shelf = Shelf::open(list.clone());
+        shelf.add(vec![file("kept")]);
+        shelf.download(file("mine"));
+        shelf.download(file("new"));
+        shelf.forget_missing();
+        let mut shelf = Shelf::open(list.clone());
+        assert_eq!(shelf.files, ["mine", "kept", "new"].map(file));
+        shelf.held_since.values_mut().for_each(|since| *since = old);
+        shelf.forget_missing();
+        assert_eq!(Shelf::open(list.clone()).files, ["mine", "kept"].map(file));
         fs::remove_file(list).unwrap();
     }
 

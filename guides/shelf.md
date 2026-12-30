@@ -114,6 +114,17 @@ assert_eq!([(20.0, 100.0), (200.0, 100.0), (250.0, 100.0), (200.0, 20.0)].map(|(
 - The example only copies files. A dropped folder just goes on the shelf.
 - The original stays as it is, always. See [rules.md](rules.md#their-files-are-theirs).
 
+## New downloads
+
+`watch_downloads` in `src/catcher.rs` sleeps until something changes in the Downloads folder of Windows, then `finished` picks the files that are done. Only while `keep downloads` is on do they go on the shelf, in `caught`. At the start it also takes what came after the shelf last changed (`older`), so nothing is missed while the app is closed and nothing that was taken off comes back.
+
+| To change | Constant |
+|---|---|
+| How long they stay on the shelf | `DOWNLOAD_STAYS` in `src/shelf.rs`. The file itself is never touched |
+| Endings that mean a file isn't done | `UNFINISHED` in `src/catcher.rs` |
+
+A download that is also put on the shelf by hand stays like any other file.
+
 ## Sticky notes and screenshots
 
 `src/catcher.rs` hears about every copy (`clipboard_changed`).

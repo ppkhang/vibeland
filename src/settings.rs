@@ -31,6 +31,7 @@ pub struct Settings {
     pub clip_seconds: i64,
     pub keeps_last: bool,
     pub catches_copies: bool,
+    pub catches_downloads: bool,
     pub glass: bool,
     pub look: Look,
     pub hidden_tabs: Vec<String>,
@@ -93,6 +94,7 @@ impl Settings {
             clip_seconds: 10,
             keeps_last: false,
             catches_copies: false,
+            catches_downloads: false,
             glass: true,
             look: Look::Windows,
             hidden_tabs: Vec::new(),
@@ -124,6 +126,7 @@ impl Settings {
                 }
                 "keep last seconds" => settings.keeps_last = is_on(settings.keeps_last),
                 "keep what i copy" => settings.catches_copies = is_on(settings.catches_copies),
+                "keep downloads" => settings.catches_downloads = is_on(settings.catches_downloads),
                 "glass" => settings.glass = is_on(settings.glass),
                 "look" => {
                     settings.look = match value.to_lowercase().as_str() {

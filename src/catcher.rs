@@ -1,20 +1,24 @@
+use std::collections::HashSet;
 use std::fs;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HANDLE, HGLOBAL, HWND, LPARAM, WAIT_FAILED, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Gdi::{HBITMAP, HPALETTE};
 use windows::Win32::Graphics::GdiPlus::{
     GdipCreateBitmapFromHBITMAP, GdipDisposeImage, GdipSaveImageToFile, Ok as SAVED,
 };
+use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SNAPSHOT};
-use windows::Win32::UI::Shell::{FOLDERID_Pictures, FOLDERID_Screenshots, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::Win32::UI::Shell::{FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Screenshots, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows::core::{GUID, HSTRING, PCWSTR, Result, w};
 
@@ -28,10 +32,16 @@ const UNICODE_TEXT: u32 = 13;
 const LONGEST_NOTE: usize = 20_000;
 const ONE_SNIP: Duration = Duration::from_secs(1);
 const SNIPS_KEPT: usize = 20;
+// What browsers and other programs call a file they are not done with.
+const UNFINISHED: [&str; 7] = ["crdownload", "part", "partial", "download", "opdownload", "aria2", "tmp"];
+const SETTLE_TIME: Duration = Duration::from_secs(1);
+const LOOK_AGAIN_MS: u32 = 2000;
+const NEW_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 const PNG: GUID = GUID::from_u128(0x557cf406_1a04_11d3_9a73_0000f81ef32e);
 
 pub enum Catch {
     Picture(String),
+    Download(String),
     Note(String),
     // What went in, what came out and what to say about it.
     Made(Vec<String>, Vec<String>, String),
@@ -62,6 +72,77 @@ pub fn clipboard_changed(window: HWND) {
             let _ = unsafe { PostMessageW(Some(HWND(window as _)), CAUGHT, WPARAM(0), LPARAM(0)) };
         }
     });
+}
+
+// shortcut: only the Downloads folder of Windows, ask for a folder if people save somewhere else.
+pub fn watch_downloads(window: HWND) {
+    let window = window.0 as isize;
+    // What came while the island was closed still counts, what was taken off the shelf before that doesn't come back.
+    let last_change = settings::file("shelf.txt").and_then(|list| fs::metadata(list).ok()?.modified().ok()).unwrap_or_else(SystemTime::now);
+    thread::spawn(move || {
+        let Some(folder) = known_folder(&FOLDERID_Downloads) else { return };
+        let kinds = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        let Ok(change) = (unsafe { FindFirstChangeNotificationW(&HSTRING::from(&*folder), false, kinds) }) else { return };
+        let mut known = older(&folder, last_change);
+        let mut is_busy = true;
+        loop {
+            let woken = unsafe { WaitForSingleObject(change, if is_busy { LOOK_AGAIN_MS } else { INFINITE }) };
+            if woken == WAIT_FAILED || (woken == WAIT_OBJECT_0 && unsafe { FindNextChangeNotification(change) }.is_err()) {
+                return;
+            }
+            // Browsers still mark where a file came from right after they name it.
+            thread::sleep(SETTLE_TIME);
+            let (done, busy) = finished(&folder, &mut known);
+            is_busy = busy;
+            if !done.is_empty() {
+                CATCHES.lock().unwrap().extend(done.iter().filter_map(|file| file.to_str()).map(|file| Catch::Download(file.into())));
+                let _ = unsafe { PostMessageW(Some(HWND(window as _)), CAUGHT, WPARAM(0), LPARAM(0)) };
+            }
+        }
+    });
+}
+
+fn is_unfinished(file: &Path) -> bool {
+    UNFINISHED.iter().any(|ending| is(file, ending))
+}
+
+fn older(folder: &Path, than: SystemTime) -> HashSet<PathBuf> {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    files.filter(|file| file.metadata().and_then(|about| about.created()).is_ok_and(|time| time <= than)).map(|file| file.path()).collect()
+}
+
+// Not the hidden files that Word and others keep next to an open document.
+fn is_recent(about: &fs::Metadata) -> bool {
+    let is_new = about.created().is_ok_and(|time| time.elapsed().is_ok_and(|age| age < NEW_FOR));
+    about.is_file() && is_new && about.file_attributes() & FILE_ATTRIBUTE_HIDDEN.0 == 0
+}
+
+// The files that are done since the last look, and if one is still being written.
+fn finished(folder: &Path, known: &mut HashSet<PathBuf>) -> (Vec<PathBuf>, bool) {
+    let Ok(files) = fs::read_dir(folder) else { return (Vec::new(), false) };
+    let (mut there, mut done, mut is_busy) = (HashSet::new(), Vec::new(), false);
+    for entry in files.flatten() {
+        let file = entry.path();
+        if is_unfinished(&file) {
+            continue;
+        }
+        if !known.contains(&file) && entry.metadata().is_ok_and(|about| is_recent(&about)) {
+            // Fails while another program writes to it.
+            let opened = fs::OpenOptions::new().read(true).share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0).open(&file);
+            match opened.and_then(|file| file.metadata()) {
+                // Firefox holds the name with an empty file until it is done.
+                Ok(about) if about.len() == 0 => continue,
+                Ok(_) => done.push(file.clone()),
+                Err(problem) => {
+                    is_busy |= problem.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32);
+                    continue;
+                }
+            }
+        }
+        there.insert(file);
+    }
+    *known = there;
+    (done, is_busy)
 }
 
 fn has(format: u32) -> bool {
@@ -285,6 +366,42 @@ mod tests {
         write("late.png", 9001);
         write("late-preview.png", 9080);
         assert_eq!(found(6000), ["late.png"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_download_counts_once_and_only_when_it_is_done() {
+        let folder = std::env::temp_dir().join(format!("island-downloads-{}", std::process::id()));
+        fs::create_dir_all(folder.join("unpacked")).unwrap();
+        let file = |name: &str| folder.join(name);
+        fs::write(file("before.pdf"), "x").unwrap();
+        thread::sleep(Duration::from_millis(50));
+        let closed_at = SystemTime::now();
+        thread::sleep(Duration::from_millis(50));
+        fs::write(file("while closed.pdf"), "x").unwrap();
+        let mut known = older(&folder, closed_at);
+        assert_eq!(finished(&folder, &mut known), (vec![file("while closed.pdf")], false));
+        let mut hidden = fs::OpenOptions::new();
+        let word = hidden.write(true).create(true).share_mode(0).attributes(FILE_ATTRIBUTE_HIDDEN.0).open(file("~$report.docx")).unwrap();
+        assert_eq!(finished(&folder, &mut known), (vec![], false));
+        fs::write(file("Unconfirmed 1.crdownload"), "x").unwrap();
+        fs::write(file("fox.zip"), "").unwrap();
+        fs::write(file("fox.zip.part"), "x").unwrap();
+        let writing = fs::File::create(file("written.txt")).unwrap();
+        std::io::Write::write_all(&mut &writing, b"x").unwrap();
+        assert_eq!(finished(&folder, &mut known), (vec![], true));
+        drop(writing);
+        fs::rename(file("Unconfirmed 1.crdownload"), file("chrome.pdf")).unwrap();
+        fs::rename(file("fox.zip.part"), file("fox.zip")).unwrap();
+        let (mut done, is_busy) = finished(&folder, &mut known);
+        done.sort();
+        assert_eq!((done, is_busy), (vec![file("chrome.pdf"), file("fox.zip"), file("written.txt")], false));
+        assert_eq!(finished(&folder, &mut known), (vec![], false));
+        fs::remove_file(file("chrome.pdf")).unwrap();
+        assert_eq!(finished(&folder, &mut known), (vec![], false));
+        fs::write(file("chrome.pdf"), "again").unwrap();
+        assert_eq!(finished(&folder, &mut known).0, [file("chrome.pdf")]);
+        drop(word);
         fs::remove_dir_all(folder).unwrap();
     }
 

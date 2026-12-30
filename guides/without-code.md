@@ -12,7 +12,7 @@ The gear at the top right of the open island.
 | Tabs | A switch for each tab. One always stays. Discord needs its id first |
 | Ask | Show the Ask tab, off at first. Then which AI answers. Show the buddy. The guide for changing the buddy |
 | Clips | Keep the last seconds, and how many: 10, 20 or 30. Alt+F10 saves them |
-| Shelf | Keep what I copy: copied text turns into sticky notes |
+| Shelf | Keep what I copy: copied text turns into sticky notes. Show new downloads: finished files in Downloads go on the shelf for a day |
 | Accounts | Name of the Spotify playlist for the plus button. Spotify id. Discord id |
 
 For the two ids the person makes a free app of their own on the site that the button next to the field opens, with `http://127.0.0.1:8000/callback` as the redirect address. An id is not a password. Never ask for a client secret, Vibeland has no use for one. The person signs in themselves, in their own browser. [setup.md](setup.md) goes through every step.
@@ -33,6 +33,7 @@ The same settings, and two more, are in `settings.txt` in `%LOCALAPPDATA%\Vibela
 | `clip seconds = 10` | 10, 20, 30 | 10 |
 | `keep last seconds = off` | on, off | off |
 | `keep what I copy = off` | on, off | off |
+| `keep downloads = off` | on, off | off |
 | `playlist = My songs` | Name of a Spotify playlist | none |
 | `Spotify id = ...` | Letters and digits | none |
 | `Discord id = ...` | Digits | none |
