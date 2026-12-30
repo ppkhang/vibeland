@@ -37,7 +37,7 @@ On one laptop (Ryzen 5 4600H, Radeon graphics, Windows 10), with the release bui
 | Processor | 0.2 seconds in 60 | Same state, for one minute, with nobody touching it. 0.22 in the first minute, with the daily look for a new version in it, and 0.17 after |
 | Libraries | 4 asked for, 15 with everything they bring | `cargo tree` |
 
-It takes more while it's open, and a lot more while it keeps the last seconds of your screen: that alone is about 1 MB for every second, plus whatever your graphics driver wants. The small numbers were read on a hidden desktop, so yours will differ a bit.
+It takes more while it's open, and more while it keeps the last seconds of your screen, mostly for your graphics driver. The seconds themselves, about 1 MB each, sit in temporary files that Windows keeps in spare memory and only writes to the disk when it runs short. They delete themselves. The small numbers were read on a hidden desktop, so yours will differ a bit.
 
 </details>
 

@@ -10,7 +10,7 @@ Without code: Settings > Clips turns on keeping the last 10, 20 or 30 seconds. S
 
 | Function | Does |
 |---|---|
-| `Recorder::keep` | Keep the last seconds in memory, all the time |
+| `Recorder::keep` | Keep the last seconds, all the time |
 | `Recorder::record` | Record from now until it is turned off |
 | `Recorder::save` | Write the last seconds to a file |
 | `Recorder::use_microphone` | With or without the microphone |
@@ -35,7 +35,7 @@ This was only ever run on AMD. If it fails on another chip, start with `a_silent
 
 | To change | Where | Mind |
 |---|---|---|
-| Quality of a clip | `BITRATE` in `src/recorder.rs`, in bits a second | Twice as much is twice the file, and twice the memory for the last seconds |
+| Quality of a clip | `BITRATE` in `src/recorder.rs`, in bits a second | Twice as much is twice the file, and twice the room for the last seconds |
 | Pictures a second | `FRAMES` in `src/recorder.rs` | 60 costs more, right when a game needs the chip |
 | Where clips are kept | `recorder::folder` | Old clips don't move along and no longer show |
 | How many clips show at once | `CLIPS_SHOWN`, `CLIP_GAP`, `CLIP_ROW` | They have to fit next to each other |
@@ -55,7 +55,7 @@ Say you want 60 seconds:
 long("60 s", 60)
 ```
 
-The last seconds are kept in memory, about 1 megabyte for each second at the usual quality. Tell the person when you go much higher.
+The last seconds are on a `Tape`: files in the temp folder, a new one every 5 seconds, about 1 megabyte for each second at the usual quality. Windows holds them in its own file cache and only writes them to the disk when memory gets short. Each file goes away with the last piece in it, even after a crash. Without room on the disk the pieces stay in the memory of the app. Tell the person when you go much higher.
 
 ## Making clips smaller
 

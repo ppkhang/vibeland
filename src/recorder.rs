@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::fs;
+use std::io;
 use std::mem::ManuallyDrop;
+use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -17,6 +19,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
 use windows::Win32::System::Registry::*;
@@ -54,7 +57,10 @@ static WORKED: AtomicUsize = AtomicUsize::new(0);
 const MOST_REFUSED: u32 = 10;
 #[cfg(test)]
 static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+// How many pictures an encoder may hold on to, each costs about 3 MB. Only one that needs it gets more.
+const FEW_WAITING: u32 = 2;
 const MOST_WAITING: u32 = 4;
+const WANTS_MORE: u32 = 15;
 // How often a picture is taken while nothing on the screen changes.
 const CALM: i64 = SECOND / 10;
 // Milliseconds.
@@ -62,6 +68,8 @@ const FIRST_LOOK: u32 = 200;
 const DISPLAY_DRIVERS: &str = "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
 // Longer than this between two turns means the laptop slept.
 const NAP: i64 = 5 * SECOND;
+// How much goes into one file of the tape.
+const REEL: i64 = 5 * SECOND;
 
 pub enum News {
     Saved,
@@ -195,7 +203,75 @@ struct Piece {
     time: i64,
     is_sound: bool,
     is_key: bool,
-    data: Arc<[u8]>,
+    data: Data,
+}
+
+#[derive(Clone)]
+enum Data {
+    Held(Arc<[u8]>),
+    Taped { reel: Arc<fs::File>, start: u64, length: usize },
+}
+
+impl Data {
+    fn len(&self) -> usize {
+        match self {
+            Self::Held(bytes) => bytes.len(),
+            Self::Taped { length, .. } => *length,
+        }
+    }
+
+    fn read(&self, target: &mut [u8]) -> io::Result<()> {
+        match self {
+            Self::Held(bytes) => target.copy_from_slice(bytes),
+            Self::Taped { reel, start, .. } => {
+                let mut done = 0;
+                while done < target.len() {
+                    match reel.seek_read(&mut target[done..], start + done as u64)? {
+                        0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+                        read => done += read,
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+// Keeps the last seconds out of the app's own memory. Windows only writes these files to the disk when memory gets short,
+// and removes each one when the last piece in it is let go, even after a crash.
+#[derive(Default)]
+struct Tape {
+    reel: Option<Arc<fs::File>>,
+    began: i64,
+    length: u64,
+}
+
+impl Tape {
+    fn keep(&mut self, piece: &mut Piece) {
+        let Data::Held(bytes) = &piece.data else {
+            return;
+        };
+        let time = now();
+        if time - self.began >= REEL {
+            (self.reel, self.began, self.length) = (new_reel(), time, 0);
+        }
+        // Without room on the disk it just stays in memory.
+        let Some(reel) = self.reel.clone().filter(|reel| reel.seek_write(bytes, self.length).is_ok_and(|written| written == bytes.len())) else {
+            return;
+        };
+        let (start, length) = (self.length, bytes.len());
+        self.length += length as u64;
+        piece.data = Data::Taped { reel, start, length };
+    }
+}
+
+// One still in use can't be opened, and one left by a power cut is used again.
+fn new_reel() -> Option<Arc<fs::File>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(true).share_mode(0);
+    options.attributes(FILE_ATTRIBUTE_TEMPORARY.0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0);
+    let folder = std::env::temp_dir();
+    (0..50).find_map(|count| options.open(folder.join(format!("{} last seconds {count}.tmp", crate::cast::NAME))).ok()).map(Arc::new)
 }
 
 #[derive(Clone, Default)]
@@ -255,6 +331,7 @@ fn film(orders: &Receiver<Order>, heard: &Receiver<Piece>, window: isize, writer
     let mut encoder = Encoder::open(&camera, known).or_else(|problem| if known > 0 { Encoder::open(&camera, 0) } else { Err(problem) })?;
     let clock = Clock::new()?;
     let mut kept: VecDeque<Piece> = VecDeque::new();
+    let mut tape = Tape::default();
     let mut live: Option<Sender<Piece>> = None;
     let mut waiting_to_record = false;
     let mut keeps = false;
@@ -305,8 +382,10 @@ fn film(orders: &Receiver<Order>, heard: &Receiver<Piece>, window: isize, writer
             fed_at = time;
         }
         let mut fresh = encoder.work(&camera, is_due, time)?;
+        camera.room = encoder.room;
         fresh.extend(heard.try_iter());
-        for piece in fresh {
+        for mut piece in fresh {
+            tape.keep(&mut piece);
             if live.as_ref().is_some_and(|live| live.send(piece.clone()).is_err()) {
                 live = None;
             }
@@ -371,6 +450,8 @@ struct Camera {
     height: u32,
     screen: Option<IDXGIOutputDuplication>,
     lens: Lens,
+    // As much as the encoder has.
+    room: u32,
     // What the encoder gets, again and again until something changes.
     newest: ID3D11Texture2D,
     has_looked: bool,
@@ -383,14 +464,17 @@ struct Lens {
     shown: ID3D11Texture2D,
     processor: ID3D11VideoProcessor,
     input: ID3D11VideoProcessorInputView,
-    // One more than the encoder can hold on to, and the newest.
+    device: ID3D11Device,
+    kinds: ID3D11VideoProcessorEnumerator,
+    clip: (u32, u32),
+    // Grows to one more than the encoder can hold on to, and the newest.
     pool: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
     next: usize,
 }
 
-pub fn open_chip(chip: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+pub fn open_chip(chip: &IDXGIAdapter1, extra: D3D11_CREATE_DEVICE_FLAG) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut device, mut context) = (None, None);
-    let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+    let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT | extra;
     unsafe {
         D3D11CreateDevice(
             chip,
@@ -440,7 +524,8 @@ impl Camera {
         unsafe {
             let (adapter, output, about) = main_screen()?;
             let RECT { left, top, right, bottom } = about.DesktopCoordinates;
-            let (device, context) = open_chip(&adapter)?;
+            // The driver's own helper threads take about 5 MB and have nothing to do here.
+            let (device, context) = open_chip(&adapter, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS)?;
             let video = context.cast()?;
             let seen = ((right - left) as u32, (bottom - top) as u32);
             let (width, height) = clip_size(seen);
@@ -462,6 +547,7 @@ impl Camera {
                 height,
                 screen: None,
                 lens,
+                room: FEW_WAITING,
                 has_looked: false,
                 retry_at: 0,
                 shows_pointer: false,
@@ -538,8 +624,11 @@ impl Camera {
 
     // Turns it into what the encoder takes.
     fn develop(&mut self) -> Result<()> {
+        if self.lens.next == self.lens.pool.len() {
+            self.lens.pool.push(self.lens.film()?);
+        }
         let (picture, view) = &self.lens.pool[self.lens.next];
-        self.lens.next = (self.lens.next + 1) % self.lens.pool.len();
+        self.lens.next = (self.lens.next + 1) % (self.room as usize + 2);
         self.newest = picture.clone();
         unsafe {
             let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
@@ -599,17 +688,21 @@ impl Lens {
             let mut input = None;
             let about = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D, ..Default::default() };
             device.CreateVideoProcessorInputView(&shown, &kinds, &about, Some(&mut input))?;
-            let about = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D, ..Default::default() };
-            let film = |_| {
-                // Not every chip knows the first way, and not every encoder needs it.
-                let picture = texture(chip, clip, DXGI_FORMAT_NV12, D3D11_BIND_VIDEO_ENCODER, 0).or_else(|_| texture(chip, clip, DXGI_FORMAT_NV12, D3D11_BIND_FLAG(0), 0))?;
-                let mut view = None;
-                device.CreateVideoProcessorOutputView(&picture, &kinds, &about, Some(&mut view))?;
-                Ok((picture, view.ok_or(Error::from(E_FAIL))?))
-            };
-            let pool = (0..MOST_WAITING + 2).map(film).collect::<Result<_>>()?;
-            Ok(Self { shown, processor, input: input.ok_or(Error::from(E_FAIL))?, pool, next: 0 })
+            let input = input.ok_or(Error::from(E_FAIL))?;
+            let mut lens = Self { shown, processor, input, device: chip.clone(), kinds, clip, pool: Vec::new(), next: 0 };
+            lens.pool.push(lens.film()?);
+            Ok(lens)
         }
+    }
+
+    fn film(&self) -> Result<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)> {
+        // Not every chip knows the first way, and not every encoder needs it.
+        let made = |uses| texture(&self.device, self.clip, DXGI_FORMAT_NV12, uses, 0);
+        let picture = made(D3D11_BIND_VIDEO_ENCODER).or_else(|_| made(D3D11_BIND_FLAG(0)))?;
+        let about = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D, ..Default::default() };
+        let mut view = None;
+        unsafe { self.device.cast::<ID3D11VideoDevice>()?.CreateVideoProcessorOutputView(&picture, &self.kinds, &about, Some(&mut view)) }?;
+        Ok((picture, view.ok_or(Error::from(E_FAIL))?))
     }
 }
 
@@ -642,6 +735,7 @@ struct Encoder {
     // Which one to try if this one never answers.
     next: usize,
     works: bool,
+    room: u32,
     silent: u32,
     key_at: i64,
     format: Format,
@@ -769,7 +863,7 @@ impl Encoder {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             let format = Format { width, height, header: Vec::new() };
-            Ok(Self { events: transform.cast()?, transform, _manager: manager, settings, streams, next, works: false, silent: 0, format, wanted: 0, waiting: 0, key_at: 0 })
+            Ok(Self { events: transform.cast()?, transform, _manager: manager, settings, streams, next, works: false, room: FEW_WAITING, silent: 0, format, wanted: 0, waiting: 0, key_at: 0 })
         }
     }
 
@@ -777,6 +871,10 @@ impl Encoder {
     fn work(&mut self, camera: &Camera, is_due: bool, time: i64) -> Result<Vec<Piece>> {
         let fed = if is_due { self.feed(&camera.newest, time) } else { Ok(()) };
         let made = fed.and_then(|()| self.pictures());
+        // Still full after emptying it, so this one runs behind and would lose pictures.
+        if self.waiting >= self.room && (self.works || self.silent >= WANTS_MORE) {
+            self.room = MOST_WAITING;
+        }
         if made.as_ref().is_ok_and(|made| !made.is_empty()) {
             if !self.works {
                 self.works = true;
@@ -798,7 +896,7 @@ impl Encoder {
     }
 
     fn has_room(&self) -> bool {
-        self.wanted > 0 && self.waiting < MOST_WAITING
+        self.wanted > 0 && self.waiting < self.room
     }
 
     fn feed(&mut self, picture: &ID3D11Texture2D, time: i64) -> Result<()> {
@@ -866,7 +964,7 @@ impl Encoder {
             let buffer = sample.ConvertToContiguousBuffer()?;
             let (mut start, mut length) = (std::ptr::null_mut(), 0);
             buffer.Lock(&mut start, None, Some(&mut length))?;
-            let data = Arc::from(std::slice::from_raw_parts(start, length as usize));
+            let data = Data::Held(Arc::from(std::slice::from_raw_parts(start, length as usize)));
             buffer.Unlock()?;
             let is_key = sample.GetUINT32(&MFSampleExtension_CleanPoint).is_ok_and(|key| key != 0);
             Ok(Some(Piece { time: sample.GetSampleTime()?, is_sound: false, is_key, data }))
@@ -1036,7 +1134,7 @@ fn listen(sounds: &Sender<Piece>, listening: &AtomicBool, hears: &AtomicBool, wi
         let mixed = mix(&mut lines);
         if !mixed.is_empty() {
             let length = mixed.len() as i64 / 2 * SECOND / SOUND_RATE;
-            let data = mixed.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+            let data = Data::Held(mixed.iter().flat_map(|sample| sample.to_le_bytes()).collect());
             if sounds.send(Piece { time, is_sound: true, is_key: false, data }).is_err() {
                 return;
             }
@@ -1111,8 +1209,9 @@ fn write_part(format: &Format, pieces: &Receiver<Piece>, part: &Path) -> Result<
             let buffer = MFCreateMemoryBuffer(piece.data.len() as u32)?;
             let mut target = std::ptr::null_mut();
             buffer.Lock(&mut target, None, None)?;
-            std::ptr::copy_nonoverlapping(piece.data.as_ptr(), target, piece.data.len());
+            let read = piece.data.read(std::slice::from_raw_parts_mut(target, piece.data.len()));
             buffer.Unlock()?;
+            read?;
             buffer.SetCurrentLength(piece.data.len() as u32)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
@@ -1131,7 +1230,7 @@ mod tests {
     use super::*;
 
     fn piece(seconds: i64, is_sound: bool, is_key: bool) -> Piece {
-        Piece { time: seconds * SECOND, is_sound, is_key, data: Arc::from([]) }
+        Piece { time: seconds * SECOND, is_sound, is_key, data: Data::Held(Arc::from([])) }
     }
 
     #[test]
@@ -1152,6 +1251,31 @@ mod tests {
         assert_eq!(kept.len(), 5);
         forget(&mut kept, 5 * SECOND);
         assert_eq!(kept.iter().map(|piece| piece.time / SECOND).collect::<Vec<_>>(), [3, 4, 6]);
+    }
+
+    #[test]
+    fn a_clip_being_saved_outlives_what_is_forgotten() {
+        let bytes = |time: i64| vec![time as u8; 70_000 + time as usize];
+        let mut tape = Tape::default();
+        let mut kept: VecDeque<_> = (0..6)
+            .map(|time| {
+                let mut piece = Piece { data: Data::Held(bytes(time).into()), ..piece(time, false, true) };
+                // A file for every two pieces.
+                tape.began = if time % 2 == 0 { 0 } else { now() };
+                tape.keep(&mut piece);
+                assert!(matches!(piece.data, Data::Taped { .. }));
+                piece
+            })
+            .collect();
+        let saving = pieces_since(&kept, 0);
+        forget(&mut kept, 5 * SECOND);
+        drop(tape);
+        assert_eq!((kept.len(), saving.len()), (1, 6));
+        for (time, piece) in saving.iter().enumerate() {
+            let mut read = vec![0; piece.data.len()];
+            piece.data.read(&mut read).unwrap();
+            assert!(read == bytes(time as i64));
+        }
     }
 
     #[test]
@@ -1220,7 +1344,7 @@ mod tests {
     #[ignore = "uses the graphics chip"]
     fn a_turned_screen_is_the_right_way_up_in_a_clip() {
         let (chip, ..) = main_screen().unwrap();
-        let (device, context) = open_chip(&chip).unwrap();
+        let (device, context) = open_chip(&chip, D3D11_CREATE_DEVICE_FLAG(0)).unwrap();
         let video: ID3D11VideoContext1 = context.cast().unwrap();
         let (width, height) = (640usize, 320usize);
         for (turned, bright) in [(DXGI_MODE_ROTATION_IDENTITY, (0, 0)), (DXGI_MODE_ROTATION_ROTATE90, (0, 1)), (DXGI_MODE_ROTATION_ROTATE180, (1, 1)), (DXGI_MODE_ROTATION_ROTATE270, (1, 0))] {
@@ -1282,7 +1406,7 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(16));
         }
-        sender.send(Piece { time: now(), is_sound: true, is_key: true, data: vec![0; 19200].into() }).unwrap();
+        sender.send(Piece { time: now(), is_sound: true, is_key: true, data: Data::Held(vec![0; 19200].into()) }).unwrap();
         drop(sender);
         assert!(made > 60, "{made}");
         let clip = std::env::temp_dir().join(format!("island-colors-{}.mp4", std::process::id()));
@@ -1324,7 +1448,7 @@ mod tests {
                 fed += 1;
             }
         }
-        sender.send(Piece { time: 0, is_sound: true, is_key: true, data: vec![0; 19200].into() }).unwrap();
+        sender.send(Piece { time: 0, is_sound: true, is_key: true, data: Data::Held(vec![0; 19200].into()) }).unwrap();
         drop(sender);
         let clip = std::env::temp_dir().join(format!("island-turns-{}.mp4", std::process::id()));
         write(&encoder.format, &receiver, &clip).unwrap();
@@ -1431,7 +1555,7 @@ mod tests {
         let first = pieces[0].time;
         let wanted: Vec<_> = pieces.iter().map(|piece| piece.time - first).collect();
         pieces.into_iter().for_each(|piece| sender.send(piece).unwrap());
-        sender.send(Piece { time: first, is_sound: true, is_key: true, data: vec![0; 19200].into() }).unwrap();
+        sender.send(Piece { time: first, is_sound: true, is_key: true, data: Data::Held(vec![0; 19200].into()) }).unwrap();
         drop(sender);
         let clip = std::env::temp_dir().join("island throws this away.mp4");
         write(&encoder.format, &receiver, &clip).unwrap();

@@ -114,7 +114,7 @@ unsafe impl Sync for Screen {}
 impl Screen {
     fn new(size: (i32, i32)) -> Result<Self> {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }?;
-        let (device, context) = open_chip(&unsafe { factory.EnumAdapters1(0) }?)?;
+        let (device, context) = open_chip(&unsafe { factory.EnumAdapters1(0) }?, D3D11_CREATE_DEVICE_FLAG(0))?;
         let texture = |usage, binds: D3D11_BIND_FLAG, access: D3D11_CPU_ACCESS_FLAG| {
             let about = D3D11_TEXTURE2D_DESC {
                 Width: size.0 as u32,
