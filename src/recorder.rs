@@ -44,6 +44,8 @@ const SOUND_BYTES: i64 = 4;
 const SOUND_POLL: Duration = Duration::from_millis(20);
 // How long a source may stay quiet before its gap counts as silence.
 const SOUND_LATE: i64 = SECOND / 10;
+// Windows may still be starting, or changing to another microphone.
+const MICROPHONE_WAIT: i64 = 5 * SECOND;
 // Turns, not time, so waking up from sleep does not count.
 const MOST_SILENT: u32 = 90;
 // One that never answered at all, so the next one gets its turn.
@@ -103,8 +105,8 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn new(window: HWND) -> Self {
-        Self { window: window.0 as isize, keeps: false, records: false, hears: Arc::default(), worker: None, ending: Vec::new() }
+    pub fn new(window: HWND, hears: bool) -> Self {
+        Self { window: window.0 as isize, keeps: false, records: false, hears: Arc::new(hears.into()), worker: None, ending: Vec::new() }
     }
 
     pub fn keep(&mut self, on: bool) {
@@ -1096,17 +1098,21 @@ fn listen(sounds: &Sender<Piece>, listening: &AtomicBool, hears: &AtomicBool, wi
     // What the computer plays, then the microphone while it is on.
     let mut lines = vec![Line::from(time)];
     let mut ears = [None, None];
+    let mut had_microphone = time;
     for turn in 0u32.. {
         if !listening.load(Ordering::Relaxed) {
             return;
         }
         if now() - time > NAP {
             time = now();
+            had_microphone = time;
             lines.iter_mut().for_each(|line| *line = Line::from(time));
         }
         let wants_microphone = hears.load(Ordering::Relaxed);
         if wants_microphone && lines.len() == 1 {
             lines.push(Line::from(time));
+            ears[1] = Ear::open(&devices, eCapture).ok();
+            had_microphone = now();
         } else if !wants_microphone && lines.len() == 2 {
             lines.truncate(1);
             ears[1] = None;
@@ -1119,12 +1125,12 @@ fn listen(sounds: &Sender<Piece>, listening: &AtomicBool, hears: &AtomicBool, wi
                 if ears[index].as_ref().is_none_or(|ear: &Ear| ear.device != current) {
                     ears[index] = Ear::open(&devices, side).ok();
                 }
-            } else if index == 1 && ears[1].is_none() && line.samples.is_empty() {
-                ears[1] = Ear::open(&devices, side).ok();
-                if ears[1].is_none() {
-                    hears.store(false, Ordering::Relaxed);
-                    report(window, News::NoMicrophone);
-                }
+            }
+            if index == 1 && ears[1].is_some() {
+                had_microphone = now();
+            } else if index == 1 && now() - had_microphone > MICROPHONE_WAIT {
+                hears.store(false, Ordering::Relaxed);
+                report(window, News::NoMicrophone);
             }
             if ears[index].as_ref().is_some_and(|ear| ear.hear(line).is_err()) {
                 ears[index] = None;
@@ -1588,7 +1594,7 @@ mod tests {
     #[ignore = "records the real screen for some seconds"]
     fn records_the_last_seconds() {
         let before = clips();
-        let mut recorder = Recorder::new(HWND::default());
+        let mut recorder = Recorder::new(HWND::default(), false);
         recorder.keep(true);
         thread::sleep(Duration::from_secs(settings::now().clip_seconds as u64 - 6));
         recorder.record(true);

@@ -1334,6 +1334,14 @@ impl App {
         self.redraw_options();
     }
 
+    pub fn want_microphone(&mut self, on: bool) {
+        self.recorder.use_microphone(on);
+        if settings::change("microphone", if on { "on" } else { "off" }).is_err() {
+            self.options.trouble = Some("This only lasts until the next start");
+        }
+        self.redraw_options();
+    }
+
     // Not with the screen off: there is nothing to see, and listening would keep the laptop awake.
     fn update_keeping(&mut self) {
         if self.broke_at.is_some_and(|since| since.elapsed() < MEND_TIME) {
@@ -1414,7 +1422,10 @@ impl App {
                     self.record(false);
                     "The recording stopped, is the disk full?"
                 }
-                recorder::News::NoMicrophone => "Couldn't use your microphone",
+                recorder::News::NoMicrophone => {
+                    self.redraw_options();
+                    "Couldn't use your microphone"
+                }
                 recorder::News::NoEncoder => {
                     self.recorder.give_up();
                     self.record(false);
@@ -3863,7 +3874,7 @@ impl App {
                     Ok(())
                 }
                 Command::Microphone => {
-                    self.recorder.use_microphone(!self.recorder.hears());
+                    self.want_microphone(!self.recorder.hears());
                     Ok(())
                 }
                 Command::LastSeconds => {
@@ -4197,7 +4208,7 @@ fn main() -> Result<()> {
             person_volume: None,
             ring_level: Spring::default(),
             ring_shown: Spring::default(),
-            recorder: Recorder::new(window),
+            recorder: Recorder::new(window, settings::now().microphone),
             clips: Vec::new(),
             clip_lengths: HashMap::new(),
             clip_times: HashMap::new(),

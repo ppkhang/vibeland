@@ -94,6 +94,7 @@ pub enum Choice {
     Buddy,
     Guide,
     KeepLast,
+    Microphone,
     Seconds(i64),
     Copies,
     Downloads,
@@ -338,13 +339,14 @@ impl App {
             }
             Topic::Clips => {
                 let keeps = format!("Keep the last {} seconds", now.clip_seconds);
-                items.push(card(TOP, 3));
+                items.push(card(TOP, 4));
                 items.push(switch(row(TOP, 0), &keeps, self.wants_last && is_shown(Tab::Clips), Choice::KeepLast).about("So you can save what just happened"));
                 items.push(Item::new(row(TOP, 1), "Clip length", Kind::Words(""), None));
                 let long = |text, seconds| (text, 52.0, now.clip_seconds == seconds, Choice::Seconds(seconds));
                 items.extend(picks(row(TOP, 1), &[long("10 s", 10), long("20 s", 20), long("30 s", 30)]));
+                items.push(switch(row(TOP, 2), "Use my microphone", self.recorder.hears(), Choice::Microphone).about("Your voice is in your clips too"));
                 let key = if self.recorder.keeps && !self.has_save_key { "Alt+F10, but another app has it" } else { "Alt+F10" };
-                items.push(Item::new(row(TOP, 2), "Save a clip", Kind::Words(key), None));
+                items.push(Item::new(row(TOP, 3), "Save a clip", Kind::Words(key), None));
             }
             Topic::Shelf => {
                 let is_on = now.catches_copies && is_shown(Tab::Shelf);
@@ -692,6 +694,10 @@ impl App {
                     self.toggle_tab(Tab::Clips);
                 }
                 self.want_last(!is_on);
+            }
+            Choice::Microphone => {
+                self.want_microphone(!self.recorder.hears());
+                self.draw();
             }
             Choice::Seconds(seconds) => drop(self.change("clip seconds", &seconds.to_string())),
             Choice::Copies | Choice::Downloads => {

@@ -61,7 +61,7 @@ Or drop them on **Zip** or **Shrink**. Shrink makes pictures and videos smaller.
 
 Something great just happened and you weren't recording? Press **Alt+F10**. You were.
 
-It can keep the last 10, 20 or 30 seconds at all times and only save them when you say so. Then cut the clip, mute it, squeeze it to the size you need and copy it, right there in the island. Keeping the last seconds is off until you turn it on.
+It can keep the last 10, 20 or 30 seconds at all times and only save them when you say so. Then cut the clip, mute it, squeeze it to the size you need and copy it, right there in the island. Keeping the last seconds is off until you turn it on, and so is your microphone.
 
 <img src="pictures/clips.png" width="640" alt="Four clips on the clips tab, with buttons to record, save the last seconds and use the microphone">
 

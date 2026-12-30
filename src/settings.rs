@@ -30,6 +30,7 @@ pub struct Settings {
     pub desktop_app: String,
     pub clip_seconds: i64,
     pub keeps_last: bool,
+    pub microphone: bool,
     pub catches_copies: bool,
     pub catches_downloads: bool,
     pub glass: bool,
@@ -93,6 +94,7 @@ impl Settings {
             desktop_app: String::new(),
             clip_seconds: 10,
             keeps_last: false,
+            microphone: false,
             catches_copies: false,
             catches_downloads: false,
             glass: true,
@@ -125,6 +127,7 @@ impl Settings {
                     settings.clip_seconds = value.parse().ok().filter(|seconds| [10, 20, 30].contains(seconds)).unwrap_or(settings.clip_seconds);
                 }
                 "keep last seconds" => settings.keeps_last = is_on(settings.keeps_last),
+                "microphone" => settings.microphone = is_on(settings.microphone),
                 "keep what i copy" => settings.catches_copies = is_on(settings.catches_copies),
                 "keep downloads" => settings.catches_downloads = is_on(settings.catches_downloads),
                 "glass" => settings.glass = is_on(settings.glass),
@@ -185,6 +188,8 @@ mod tests {
         assert_eq!(Settings::read(&[own, "playlist ="]).playlist, "");
         let read = Settings::read(&["agent = Command\nagent command = a --b=\"c d\"\nbuddy = off", "agent = hal"]);
         assert_eq!((read.agent, read.agent_command.as_str(), read.buddy), (Agent::Other, "a --b=\"c d\"", false));
+        assert!(!Settings::read(&[""]).microphone && Settings::read(&["Microphone = ON", "microphone = maybe"]).microphone);
+        assert_eq!(Settings::read(&[cast::SETTINGS]).microphone, cfg!(feature = "cast"));
         assert!(Settings::read(&[""]).updates && !Settings::read(&["Update by itself = off"]).updates);
     }
 

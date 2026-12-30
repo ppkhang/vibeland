@@ -13,7 +13,7 @@ Without code: Settings > Clips turns on keeping the last 10, 20 or 30 seconds. S
 | `Recorder::keep` | Keep the last seconds, all the time |
 | `Recorder::record` | Record from now until it is turned off |
 | `Recorder::save` | Write the last seconds to a file |
-| `Recorder::use_microphone` | With or without the microphone |
+| `Recorder::use_microphone` | With or without the microphone. `App::want_microphone` also remembers it |
 
 It answers with `News`, which `recorder_news` turns into words and pictures. A clip is written under another name first and gets its real name when it is whole. Clips are in the Videos folder, in a folder with the name of the app (`recorder::folder`).
 

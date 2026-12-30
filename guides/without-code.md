@@ -11,7 +11,7 @@ The gear at the top right of the open island.
 | Look | Background: Glass, Dark, Light or Like Windows. Start with Windows |
 | Tabs | A switch for each tab. One always stays. Discord needs its id first |
 | Ask | Show the Ask tab, off at first. Then which AI answers. Show the buddy. The guide for changing the buddy |
-| Clips | Keep the last seconds, and how many: 10, 20 or 30. Alt+F10 saves them |
+| Clips | Keep the last seconds, and how many: 10, 20 or 30. Alt+F10 saves them. Use my microphone: puts their voice in the clips too |
 | Shelf | Keep what I copy: copied text turns into sticky notes. Show new downloads: finished files in Downloads go on the shelf for a day |
 | Accounts | Name of the Spotify playlist for the plus button. Spotify id. Discord id |
 
@@ -32,6 +32,7 @@ The same settings, and two more, are in `settings.txt` in `%LOCALAPPDATA%\Vibela
 | `update by itself = on` | on, off. Only for the downloaded Vibeland | on |
 | `clip seconds = 10` | 10, 20, 30 | 10 |
 | `keep last seconds = off` | on, off | off |
+| `microphone = off` | on, off. While on and the last seconds are kept, the microphone is in use all the time | off |
 | `keep what I copy = off` | on, off | off |
 | `keep downloads = off` | on, off | off |
 | `playlist = My songs` | Name of a Spotify playlist | none |
