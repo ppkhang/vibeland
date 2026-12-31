@@ -584,7 +584,7 @@ impl App {
         let (mut area, scale) = (RECT::default(), canvas.scale());
         let _ = unsafe { GetWindowRect(*window, &mut area) };
         let spot = (area.left + (BODY.x * scale).round() as i32, area.top + (BODY.y * scale).round() as i32);
-        if !glass.look_behind(spot, (SOFT * scale) as usize) {
+        if !glass.look_behind(&mut [*window, self.window], spot, (SOFT * scale) as usize) {
             return;
         }
         *changed_at = *looked_at;

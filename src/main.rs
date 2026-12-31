@@ -2292,7 +2292,7 @@ impl App {
         let Some(glass) = &mut self.live_glass else {
             return false;
         };
-        let mut changed = glass.look_behind((left, 0), if clear { 0 } else { FROST });
+        let mut changed = glass.look_behind(&mut [self.window], (left, 0), if clear { 0 } else { FROST });
         let limit = if self.ink.target > 0.0 { DIM } else { BRIGHT };
         let ink = if glass.brightness() > limit { 1.0 } else { 0.0 };
         if ink != self.ink.target {

@@ -457,7 +457,11 @@ impl LiveGlass {
         unsafe { MagSetWindowFilterList(self.magnifier, MW_FILTERMODE_EXCLUDE, windows.len() as i32, windows.as_mut_ptr()) }.as_bool()
     }
 
-    pub fn look_behind(&mut self, (left, top): (i32, i32), softness: usize) -> bool {
+    pub fn look_behind(&mut self, own: &mut [HWND], (left, top): (i32, i32), softness: usize) -> bool {
+        // Every time, because Windows says yes to a window that isn't on the screen yet and then forgets it.
+        if !self.see_through(own) {
+            return false;
+        }
         let area = RECT { left, top, right: left + self.width, bottom: top + self.height };
         BEHIND.with_borrow_mut(Vec::clear);
         let _ = unsafe { MagSetWindowSource(self.magnifier, area) };
