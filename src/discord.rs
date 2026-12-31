@@ -219,6 +219,8 @@ pub struct Voice {
     pub ready: bool,
     pub muted: bool,
     pub deafened: bool,
+    // How the mic was before the deafen button here muted it too. None when Discord did the deafening and remembers it itself.
+    was_muted: Option<bool>,
     pub note: String,
     pub call: Option<Call>,
     pub shares_pings: bool,
@@ -230,11 +232,12 @@ impl Voice {
         Self { note: note.into(), ..Default::default() }
     }
 
-    fn after(&self, request: Request) -> (bool, bool) {
+    // Muted or not, where it has to be said, and deafened or not.
+    fn after(&self, request: Request) -> (Option<bool>, bool) {
         match request {
-            Request::Deafen => (self.muted, !self.deafened),
-            _ if self.muted || self.deafened => (false, false),
-            _ => (true, false),
+            Request::Deafen if self.deafened => (self.was_muted, false),
+            Request::Deafen => (Some(true), true),
+            _ => (Some(!self.muted && !self.deafened), false),
         }
     }
 }
@@ -419,9 +422,11 @@ impl Connection {
             return self.silence(&id.to_string());
         }
         let (mute, deaf) = self.voice.after(request);
-        let settings =
-            self.ask("SET_VOICE_SETTINGS", &format!("{{\"mute\":{mute},\"deaf\":{deaf}}}"), None, ANSWER_TIME)?;
+        let was_muted = self.voice.muted;
+        let mute = mute.map(|mute| format!("\"mute\":{mute},")).unwrap_or_default();
+        let settings = self.ask("SET_VOICE_SETTINGS", &format!("{{{mute}\"deaf\":{deaf}}}"), None, ANSWER_TIME)?;
         self.hear(&settings);
+        self.voice.was_muted = deaf.then_some(was_muted);
         Ok(())
     }
 
@@ -563,6 +568,9 @@ impl Connection {
         if let Ok(deafened) = settings.GetNamedBoolean(h!("deaf")) {
             self.voice.deafened = deafened;
         }
+        if before.deafened && !self.voice.deafened {
+            self.voice.was_muted = None;
+        }
         self.changed |= self.voice != before;
     }
 
@@ -682,11 +690,17 @@ mod tests {
     #[test]
     fn buttons_toggle_like_discord_does() {
         let voice = |muted, deafened| Voice { muted, deafened, ..Default::default() };
-        assert_eq!(voice(false, false).after(Request::Mute), (true, false));
-        assert_eq!(voice(true, false).after(Request::Mute), (false, false));
-        assert_eq!(voice(false, true).after(Request::Mute), (false, false));
-        assert_eq!(voice(true, false).after(Request::Deafen), (true, true));
-        assert_eq!(voice(false, true).after(Request::Deafen), (false, false));
+        assert_eq!(voice(false, false).after(Request::Mute), (Some(true), false));
+        assert_eq!(voice(true, false).after(Request::Mute), (Some(false), false));
+        assert_eq!(voice(true, true).after(Request::Mute), (Some(false), false));
+        assert_eq!(voice(false, false).after(Request::Deafen), (Some(true), true));
+        assert_eq!(voice(true, false).after(Request::Deafen), (Some(true), true));
+        // The mic goes back to how it was.
+        assert_eq!(voice(true, true).after(Request::Deafen), (None, false));
+        for was_muted in [Some(true), Some(false)] {
+            let deafened = Voice { was_muted, ..voice(true, true) };
+            assert_eq!(deafened.after(Request::Deafen), (was_muted, false));
+        }
     }
 
     #[test]
