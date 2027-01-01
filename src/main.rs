@@ -138,6 +138,7 @@ const PEOPLE_Y: f32 = 87.0;
 const PING_LINE: Rect = Rect::new(22.0, 32.0, PANEL_WIDTH - 64.0, 22.0);
 const PING_AREA: Rect = Rect::new(22.0, 62.0, PANEL_WIDTH - 44.0, 72.0);
 const PING_NAME_WIDTH: f32 = 120.0;
+const PING_BOX: (f32, f32) = (300.0, 56.0);
 const PEOPLE_X: f32 = 41.0;
 const PEOPLE_GAP: f32 = 58.0;
 const PEOPLE_SHOWN: usize = 6;
@@ -217,6 +218,9 @@ const GUARD_TIMER: usize = 2;
 const GLASS_TIMER: usize = 3;
 const LIVELY_TIMER: usize = 4;
 const HEALTH_TIMER: usize = 5;
+const PING_TIMER: usize = 6;
+// How long the closed island shows a new ping.
+const PING_TIME_MS: u32 = 5000;
 const HEALTH_INTERVAL_MS: u32 = 10_000;
 // How long until a recorder that broke is tried again.
 const MEND_TIME: Duration = Duration::from_secs(60);
@@ -346,6 +350,9 @@ struct App {
     first_person: usize,
     reading_ping: bool,
     read_ping: Option<Instant>,
+    // A new ping turns the closed island into a small box for a moment.
+    is_pinged: bool,
+    ping_box: Spring,
     person_volume: Option<(String, f32, Instant)>,
     ring_level: Spring,
     ring_shown: Spring,
@@ -781,6 +788,31 @@ impl App {
         if let Some(ping) = self.voice.ping.take() {
             self.read_ping = Some(ping.at);
         }
+    }
+
+    fn shows_ping_box(&self) -> bool {
+        self.is_pinged && self.voice.ping.is_some() && !self.expanded && !self.is_hidden() && !self.is_strip()
+    }
+
+    fn show_ping_box(&mut self) {
+        if self.expanded {
+            return;
+        }
+        self.is_pinged = true;
+        unsafe { SetTimer(Some(self.window), PING_TIMER, PING_TIME_MS, None) };
+        // It grew under the pointer, which was there for something else.
+        let (x, y) = self.pointer_spot();
+        if x <= PING_BOX.0 / 2.0 && (0.0..=PING_BOX.1).contains(&y) {
+            self.dismissed = true;
+            unsafe { SetTimer(Some(self.window), GUARD_TIMER, GUARD_INTERVAL_MS, None) };
+        }
+    }
+
+    fn end_ping_box(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.window), PING_TIMER) };
+        self.is_pinged = false;
+        self.retarget();
+        self.update_timer();
     }
 
     fn shows_ping_in_call(&self) -> bool {
@@ -1817,6 +1849,7 @@ impl App {
         voice.ping = unread(voice.ping, self.read_ping).or(self.voice.ping.take());
         if voice.ping.as_ref().is_some_and(|ping| Some(ping.at) != known) {
             self.notice(Moment::Pinged);
+            self.show_ping_box();
         }
         let id = |voice: &Voice| voice.call.as_ref().map(|call| call.id.clone());
         let moved = id(&voice) != id(&self.voice);
@@ -1851,8 +1884,8 @@ impl App {
 
     fn load_faces(&mut self) {
         let people = self.shown_people().iter();
-        let emojis = self.voice.ping.iter().flat_map(|ping| ping.emojis.clone());
-        let mut missing: Vec<String> = people.filter_map(|person| person.picture.clone()).chain(emojis).collect();
+        let pinged = self.voice.ping.iter().flat_map(|ping| ping.emojis.iter().chain(&ping.picture).cloned());
+        let mut missing: Vec<String> = people.filter_map(|person| person.picture.clone()).chain(pinged).collect();
         missing.sort();
         missing.dedup();
         self.faces.retain(|url, _| !url.starts_with(EMOJI_ADDRESS) || missing.contains(url));
@@ -1887,6 +1920,8 @@ impl App {
     }
 
     fn expand(&mut self) {
+        let from_ping = self.shows_ping_box() && !self.carrying;
+        self.is_pinged = false;
         self.expanded = true;
         self.pinned = false;
         self.notice(Moment::Opened);
@@ -1908,6 +1943,10 @@ impl App {
             self.editor = None;
             self.turn_to(Tab::Clips);
             self.clip_pop = Spring::between(0.0, 1.0);
+        }
+        if from_ping {
+            self.turn_to(Tab::Discord);
+            self.reading_ping = self.voice.call.is_some();
         }
         self.retarget();
         self.update_timer();
@@ -2054,7 +2093,7 @@ impl App {
     }
 
     fn rests_as_strip(&self) -> bool {
-        rests_as_strip(self.presence, self.pinned, self.tiny_since.is_some())
+        rests_as_strip(self.presence, self.pinned, self.tiny_since.is_some(), self.is_pinged)
     }
 
     fn shrink(&mut self) {
@@ -2198,11 +2237,17 @@ impl App {
         self.collapse();
     }
 
-    fn follow_pointer(&mut self) {
-        let clicked = clicked_since_last_check();
+    // How far the pointer is from the middle of the screen, and from its top.
+    fn pointer_spot(&self) -> (f32, f32) {
         let (point, scale) = (pointer(), self.canvas.scale());
         let center = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32 / 2.0;
-        let (x, y) = ((point.x as f32 - center).abs() / scale, point.y as f32 / scale);
+        ((point.x as f32 - center).abs() / scale, point.y as f32 / scale)
+    }
+
+    fn follow_pointer(&mut self) {
+        let clicked = clicked_since_last_check();
+        let point = pointer();
+        let (x, y) = self.pointer_spot();
         // The game has the pointer, or draws its own, so it only sends a pinned island away.
         let is_games = self.presence == Presence::Strip && !pointer_is_showing();
         if is_games && self.expanded {
@@ -2378,6 +2423,7 @@ impl App {
             (true, true) => (PANEL_WIDTH, PANEL_HEIGHT),
             (true, false) => EMPTY_SIZE,
             (false, _) if self.is_strip() => (STRIP_WIDTH, STRIP_HEIGHT),
+            (false, _) if self.shows_ping_box() => PING_BOX,
             (false, _) if let Some(width) = self.company_width() => (width, COMPACT_HEIGHT),
             (false, _) if self.has_small_faces() => (self.small_faces_width(), COMPACT_HEIGHT),
             (false, _) if !self.has_track() => (72.0, COMPACT_HEIGHT),
@@ -2387,6 +2433,7 @@ impl App {
         self.width.target = width;
         self.height.target = height;
         self.open.target = if self.expanded { 1.0 } else { 0.0 };
+        self.ping_box.target = if self.shows_ping_box() { 1.0 } else { 0.0 };
         self.live.target = if self.media.playing { 1.0 } else { 0.0 };
         self.notice(Moment::Resized);
         if self.is_lively() {
@@ -2416,7 +2463,7 @@ impl App {
     fn frame(&mut self) {
         let step = self.last_frame.elapsed().as_secs_f32().min(0.033);
         self.last_frame = Instant::now();
-        let (stiffness, damping) = if self.expanded { (260.0, 0.74) } else { (420.0, 1.0) };
+        let (stiffness, damping) = if self.expanded || self.shows_ping_box() { (260.0, 0.74) } else { (420.0, 1.0) };
         let mut moving = false;
         let looks = |app: &Self| [&app.width, &app.height, &app.open, &app.arrival].map(|spring| spring.value);
         let before = looks(self);
@@ -2443,6 +2490,7 @@ impl App {
             self.land();
         }
         moving |= self.landing.is_some();
+        moving |= self.ping_box.step(step, 260.0, 1.0, self.animations);
         moving |= self.ink.step(step, 300.0, 1.0, self.animations);
         moving |= self.live.step(step, 300.0, 1.0, self.animations);
         moving |= self.slider_focus.step(step, 500.0, 0.9, self.animations);
@@ -2584,7 +2632,9 @@ impl App {
             self.draw_gear(left, details);
         }
 
-        let time_opacity = (1.0 - open * 2.5).max(0.0);
+        let closed = (1.0 - open * 2.5).max(0.0);
+        self.draw_ping_box(body, closed * (2.0 * self.ping_box.value - 1.0).clamp(0.0, 1.0));
+        let time_opacity = closed * self.without_ping();
         if time_opacity > 0.0 {
             let color = fade(WHITE, time_opacity);
             let has_company = self.tab == Tab::Loft && self.animations || self.has_small_faces();
@@ -2681,7 +2731,7 @@ impl App {
     }
 
     fn draw_track(&self, body: Rect, open: f32, details: f32, accent: u32) {
-        let small = (1.0 - 2.0 * open).max(0.0);
+        let small = (1.0 - 2.0 * open).max(0.0) * self.without_ping();
         if let Some(artwork) = self.artwork.as_ref().filter(|_| open < 1.0) {
             let area = self.tile_area(body);
             let shrink = area.w * 0.14 * (1.0 - self.arrival.value) * (1.0 - open);
@@ -2694,13 +2744,13 @@ impl App {
         let live = self.live.value.clamp(0.0, 1.0) * small;
         let slide = self.slide.value.clamp(0.0, 1.0);
         let shift = self.direction * mix(12.0, 36.0, open);
-        let old = (2.0 * slide - 1.0).max(0.0);
+        let old = (2.0 * slide - 1.0).max(0.0) * self.without_ping();
         if old > 0.0 {
             let shift = shift * (slide - 1.0);
             self.draw_title(body, open, live, &self.previous_title, shift, old);
             self.draw_artist(body, &self.previous_artist, details, shift, old);
         }
-        let new = (1.0 - 2.0 * slide).max(0.0);
+        let new = (1.0 - 2.0 * slide).max(0.0) * self.without_ping();
         self.draw_title(body, open, live, &self.media.title, shift * slide, new);
         let line = self.note.as_ref().unwrap_or(&self.media.artist);
         self.draw_artist(body, line, details, shift * slide, new);
@@ -3002,6 +3052,32 @@ impl App {
         }
     }
 
+    // What the closed island shows otherwise makes room for the ping first.
+    fn without_ping(&self) -> f32 {
+        (1.0 - 2.0 * self.ping_box.value).clamp(0.0, 1.0)
+    }
+
+    fn draw_ping_box(&self, body: Rect, opacity: f32) {
+        let Some(ping) = self.voice.ping.as_ref().filter(|_| opacity > 0.0) else { return };
+        let face = Rect::new(body.x + 14.0, 12.0, 32.0, 32.0);
+        self.draw_portrait(ping.picture.as_ref(), &ping.from, &ping.from, face, 14.0, opacity);
+        let line = Rect::new(body.x + 56.0, 10.0, body.w - 72.0, 18.0);
+        self.draw_sender(ping, line, opacity);
+        let text = Rect { y: 28.0, ..line };
+        let spots = self.canvas.text(&ping.text, TEXT, 13.0, self.ink(0.85 * opacity), text, Align::Left);
+        self.draw_emojis(spots, opacity);
+    }
+
+    fn draw_sender(&self, ping: &Ping, line: Rect, opacity: f32) {
+        let room = if ping.place.is_empty() { line.w } else { PING_NAME_WIDTH };
+        let taken = self.canvas.measure(&ping.from, BOLD, 13.0, 1000.0).0.min(room) + 8.0;
+        self.canvas.text(&ping.from, BOLD, 13.0, self.ink(opacity), Rect { w: room, ..line }, Align::Left);
+        let place = Rect { x: line.x + taken, w: line.w - taken, ..line };
+        if place.w > 30.0 {
+            self.canvas.text(&ping.place, TEXT, 12.0, self.ink(0.6 * opacity), place, Align::Left);
+        }
+    }
+
     fn draw_voice(&self, left: f32, opacity: f32) {
         let ping = self.voice.ping.as_ref().map(|ping| (ping, ago(ping.at.elapsed().as_secs())));
         let latest = ping.as_ref().map(|(ping, ago)| format!("{ago} · {}: {}", ping.from, ping.text));
@@ -3031,15 +3107,7 @@ impl App {
             self.draw_people(left, opacity);
         } else if let Some((ping, ago)) = &ping {
             let from = Rect::new(left + PING_AREA.x, PING_AREA.y, PING_AREA.w - 52.0, 18.0);
-            let room = if ping.place.is_empty() { from.w } else { PING_NAME_WIDTH };
-            let length = self.canvas.measure(&ping.from, BOLD, 13.0, 1000.0).0.min(room);
-            let who = Rect::new(from.x, from.y, room, from.h);
-            self.canvas.text(&ping.from, BOLD, 13.0, self.ink(opacity), who, Align::Left);
-            let taken = length + 8.0;
-            let place = Rect::new(from.x + taken, from.y, from.w - taken, from.h);
-            if place.w > 30.0 {
-                self.canvas.text(&ping.place, TEXT, 12.0, self.ink(0.6 * opacity), place, Align::Left);
-            }
+            self.draw_sender(ping, from, opacity);
             let room = if ping.link.is_some() { 18.0 } else { 0.0 };
             let when = Rect::new(left + PING_AREA.x, PING_AREA.y, PING_AREA.w - room, 18.0);
             self.canvas.text(ago, TEXT, 12.0, self.ink(0.55 * opacity), when, Align::Right);
@@ -3473,13 +3541,17 @@ impl App {
     }
 
     fn draw_face(&self, person: &Person, area: Rect, letter_size: f32, strength: f32) {
+        self.draw_portrait(person.picture.as_ref(), &person.name, &person.id, area, letter_size, strength);
+    }
+
+    fn draw_portrait(&self, picture: Option<&String>, name: &str, id: &str, area: Rect, letter_size: f32, strength: f32) {
         let radius = area.w / 2.0;
-        if let Some(face) = person.picture.as_ref().and_then(|url| self.faces.get(url)?.as_ref()) {
+        if let Some(face) = picture.and_then(|url| self.faces.get(url)?.as_ref()) {
             self.canvas.picture(face, area, radius, strength);
         } else {
-            let color = PEOPLE_COLORS[person.id.bytes().map(usize::from).sum::<usize>() % PEOPLE_COLORS.len()];
+            let color = PEOPLE_COLORS[id.bytes().map(usize::from).sum::<usize>() % PEOPLE_COLORS.len()];
             self.canvas.fill(area, radius, fade(color, strength));
-            let letter = person.name.chars().next().map(|letter| letter.to_uppercase().to_string());
+            let letter = name.chars().next().map(|letter| letter.to_uppercase().to_string());
             let letter = letter.unwrap_or_default();
             self.canvas.text(&letter, BOLD, letter_size, fade(WHITE, strength), area, Align::Center);
         }
@@ -3987,6 +4059,7 @@ extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lpara
                 GLASS_TIMER => App::glass_tick,
                 LIVELY_TIMER => App::tick,
                 HEALTH_TIMER => App::check_health,
+                PING_TIMER => App::end_ping_box,
                 _ => App::pulse,
             });
         }
@@ -4205,6 +4278,8 @@ fn main() -> Result<()> {
             first_person: 0,
             reading_ping: false,
             read_ping: None,
+            is_pinged: false,
+            ping_box: Spring::default(),
             person_volume: None,
             ring_level: Spring::default(),
             ring_shown: Spring::default(),
@@ -4361,9 +4436,9 @@ fn next_tab(tabs: &[Tab], now: Tab, came_from: Tab, notches: f32) -> Tab {
     tabs[if notches < 0.0 { (place + 1).min(tabs.len() - 1) } else { place.saturating_sub(1) }]
 }
 
-// Over a game or a browser the closed island is only a line at the top, unless it was pinned.
-fn rests_as_strip(presence: Presence, pinned: bool, is_tiny: bool) -> bool {
-    is_tiny || presence != Presence::Normal && !pinned
+// Over a game or a browser the closed island is only a line at the top, unless it was pinned. A ping brings it out over a browser, never over a game.
+fn rests_as_strip(presence: Presence, pinned: bool, is_tiny: bool, is_pinged: bool) -> bool {
+    is_tiny || presence != Presence::Normal && !pinned && !(is_pinged && presence == Presence::Tucked)
 }
 
 #[cfg(test)]
@@ -4375,9 +4450,16 @@ mod tests {
     #[test]
     fn only_a_pinned_island_stays_out_over_a_game_or_a_browser() {
         use super::{Presence::*, rests_as_strip};
-        assert!(!rests_as_strip(Strip, true, false) && rests_as_strip(Strip, false, false));
-        assert!(!rests_as_strip(Tucked, true, false) && rests_as_strip(Tucked, false, false));
-        assert!(!rests_as_strip(Normal, false, false) && rests_as_strip(Normal, false, true));
+        assert!(!rests_as_strip(Strip, true, false, false) && rests_as_strip(Strip, false, false, false));
+        assert!(!rests_as_strip(Tucked, true, false, false) && rests_as_strip(Tucked, false, false, false));
+        assert!(!rests_as_strip(Normal, false, false, false) && rests_as_strip(Normal, false, true, false));
+    }
+
+    #[test]
+    fn a_ping_shows_over_a_browser_but_never_over_a_game() {
+        use super::{Presence::*, rests_as_strip};
+        assert!(!rests_as_strip(Tucked, false, false, true) && rests_as_strip(Strip, false, false, true));
+        assert!(rests_as_strip(Normal, false, true, true));
     }
 
     #[test]

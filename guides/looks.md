@@ -124,6 +124,7 @@ The small shape at the top, with the clock, or with the song.
 | The clock | `draw`, below `time_opacity`. The text is made in `src/media.rs` and arrives as `time` |
 | Cover, title and moving bars | `draw_track`, the parts with `small` and `live` |
 | Faces in a call | `draw_small_faces`, `small_faces_width` |
+| A new ping, for 5 seconds | `show_ping_box`, `draw_ping_box`, `PING_BOX` |
 | Red dot while recording | `draw_recording_mark` |
 
 To show something of your own there:

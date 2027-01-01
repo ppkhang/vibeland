@@ -10,7 +10,7 @@ The island lies on top of every window, so mistakes here hurt the most.
 - As a strip it lets clicks through (`let_clicks_through`). Hidden, it draws nothing. Every new way to open, draw or move has to check `is_hidden` and `is_strip`.
 - Never bring the island to the front yourself. `stay_on_top` does it when it is safe.
 - Never take the keyboard, except when the person clicked a text field (`start_typing`). A window that takes it can throw a game out of fullscreen.
-- Nothing opens the island by itself. Show news the next time it is open. `caught` is the example.
+- Nothing opens the island by itself. Show news the next time it is open. `caught` is the example. The closed island may show a ping for a moment (`show_ping_box`), but never over a fullscreen program.
 
 ## Stay light
 

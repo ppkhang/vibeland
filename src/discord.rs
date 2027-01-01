@@ -126,6 +126,7 @@ pub struct Ping {
     message: String,
     pub link: Option<String>,
     pub from: String,
+    pub picture: Option<String>,
     pub place: String,
     pub text: String,
     pub emojis: Vec<String>,
@@ -145,12 +146,17 @@ impl Ping {
         };
         let message = notification.GetNamedObject(h!("message")).ok();
         let [id, content] = ["id", "content"].map(|name| text(message.as_ref()?, name)).map(Option::unwrap_or_default);
+        let picture = message.as_ref().and_then(|message| {
+            let author = message.GetNamedObject(h!("author")).ok()?;
+            picture_url(&self::text(&author, "id")?, &self::text(&author, "avatar")?)
+        });
         let (text, emojis) = with_pictures(&line("body").unwrap_or("Sent something".into()), &content);
         Some(Self {
             channel: self::text(notification, "channel_id").unwrap_or_default(),
             message: id,
             link: None,
             from: from.into(),
+            picture,
             place,
             text: text.chars().take(LONGEST_PING).collect(),
             emojis,
@@ -161,7 +167,7 @@ impl Ping {
     #[cfg(test)]
     pub fn sample(at: Instant) -> Self {
         let none = String::new;
-        Self { channel: none(), message: none(), link: None, from: none(), place: none(), text: none(), emojis: Vec::new(), at }
+        Self { channel: none(), message: none(), link: None, from: none(), picture: None, place: none(), text: none(), emojis: Vec::new(), at }
     }
 }
 
@@ -654,6 +660,13 @@ mod tests {
         assert_eq!(read(ping), Some(("Mai".into(), "are you coming?".into())));
         assert_eq!(read(r#"{"title":"Mai","body":""}"#), Some(("Mai".into(), "Sent something".into())));
         assert_eq!(read("{}"), None);
+    }
+
+    #[test]
+    fn a_ping_brings_the_senders_picture() {
+        let picture = |author: &str| Ping::read(&parse(&format!(r#"{{"title":"Mai","body":"hi","message":{{"author":{author}}}}}"#)).unwrap()).unwrap().picture;
+        assert_eq!(picture(r#"{"id":"7","avatar":"a1"}"#), picture_url("7", "a1"));
+        assert_eq!((picture(r#"{"id":"7","avatar":null}"#), picture(r#"{"id":"../7","avatar":"a1"}"#)), (None, None));
     }
 
     #[test]

@@ -95,8 +95,9 @@ The next free number is 12. Search for `WM_APP +` to be sure.
 | 3 | `GLASS_TIMER` | `glass_tick`: looks behind the glass | 33 ms while open |
 | 4 | `LIVELY_TIMER` | `tick`: the buddy, an answer being typed out, recording time | 33 ms while there is one |
 | 5 | `HEALTH_TIMER` | `check_health` | 10 s, always |
+| 6 | `PING_TIMER` | `end_ping_box` | Once, 5 s after a ping |
 
-The next free number is 6.
+The next free number is 7.
 
 ## From a click to an action
 
