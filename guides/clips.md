@@ -67,6 +67,8 @@ The last seconds are on a `Tape`: files in the temp folder, a new one every 5 se
 | Picture size and pictures a second for each quality | `STEPS`: least bits a second, height, pictures a second. The first one that fits wins, so keep the best on top |
 | How often it tries again when the file came out too big | `TRIES` |
 
+Leave CABAC on in `transcode`: without it busy clips ignore the size that was asked for, and every try only makes the picture smaller.
+
 `plan` works out which step fits. It has tests, so run them after a change.
 
 ## The clip editor

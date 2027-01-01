@@ -2,11 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use windows::Foundation::TimeSpan;
+use windows::Foundation::{PropertyValue, TimeSpan};
 use windows::Media::MediaProperties::{MediaEncodingProfile, VideoEncodingQuality};
 use windows::Media::Transcoding::MediaTranscoder;
 use windows::Storage::StorageFile;
 use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Media::MediaFoundation::CODECAPI_AVEncH264CABACEnable;
 use windows::core::{HSTRING, Result};
 use windows_future::AsyncActionProgressHandler;
 
@@ -18,7 +19,7 @@ pub const DISCORD_LIMIT: u64 = 20_000_000;
 const AIM: f64 = 0.94;
 const VIDEOS: [&str; 7] = ["mp4", "mov", "m4v", "mkv", "avi", "wmv", "webm"];
 // The least bits a second that still look decent, how tall that is, and how many pictures a second.
-const STEPS: [(f64, u32, u32); 5] = [(4.5e6, 1080, 60), (2.5e6, 720, 60), (1.2e6, 720, 30), (0.7e6, 480, 30), (0.4e6, 360, 30)];
+const STEPS: [(f64, u32, u32); 5] = [(6e6, 1080, 60), (2.5e6, 720, 60), (1.2e6, 720, 30), (0.7e6, 480, 30), (0.4e6, 360, 30)];
 // Too long for any of them, so it only gets smaller.
 const DECENT: (f64, u32, u32) = (2.5e6, 720, 30);
 const MOST_BITS: f64 = 12e6;
@@ -50,9 +51,12 @@ fn plan(seconds: f64, most_bytes: f64) -> Plan {
     let total = most_bytes * AIM * 8.0 / seconds.max(0.1);
     let sound = if total > 1.5e6 { 128_000.0 } else { 96_000.0 };
     let bits = (total - sound).min(MOST_BITS);
-    let step = STEPS.iter().find(|(least, ..)| bits >= *least);
-    let (bits, (_, short_side, rate)) = step.map_or((DECENT.0, DECENT), |step| (bits, *step));
+    let (bits, (_, short_side, rate)) = step_for(bits).map_or((DECENT.0, DECENT), |step| (bits, *step));
     Plan { bits: bits as u32, sound_bits: sound as u32, short_side, rate }
+}
+
+fn step_for(bits: f64) -> Option<&'static (f64, u32, u32)> {
+    STEPS.iter().find(|(least, ..)| bits >= *least)
 }
 
 fn fitted(width: u32, height: u32, short_side: u32) -> (u32, u32) {
@@ -94,7 +98,7 @@ fn transcode(file: &str, part: &Path, cut: Cut, most_bytes: f64, squeeze: f64, t
     }
     let plan = plan(seconds, most_bytes);
     let bits = (plan.bits as f64 * squeeze) as u32;
-    let short_side = plan.short_side.min(width.min(height));
+    let short_side = step_for(bits as f64).map_or(plan.short_side, |step| step.1).min(width.min(height));
     // Past some point only a smaller picture helps.
     let short_side = if squeeze < 0.7 { (short_side as f64 * squeeze.sqrt()) as u32 } else { short_side };
     // Already the right way for phone videos stored sideways, they get turned on the way.
@@ -105,6 +109,8 @@ fn transcode(file: &str, part: &Path, cut: Cut, most_bytes: f64, squeeze: f64, t
     video.SetWidth(width)?;
     video.SetHeight(height)?;
     video.SetBitrate(bits)?;
+    // Off by default, and then busy pictures come out just as big however few bits are asked for.
+    video.Properties()?.Insert(CODECAPI_AVEncH264CABACEnable, &PropertyValue::CreateUInt32(1)?)?;
     let speed = old.Video()?.FrameRate()?;
     let (top, bottom) = (speed.Numerator()?, speed.Denominator()?.max(1));
     let is_slower = top > 0 && top / bottom < plan.rate;
@@ -155,7 +161,7 @@ pub mod tests {
             let bytes = (plan.bits + plan.sound_bits) as f64 * seconds / 8.0;
             (plan.short_side, plan.rate, bytes < DISCORD_LIMIT as f64)
         });
-        let wanted = [(1080, 60, true), (1080, 60, true), (720, 60, true), (720, 30, true), (480, 30, true), (360, 30, true), (720, 30, false)];
+        let wanted = [(1080, 60, true), (720, 60, true), (720, 60, true), (720, 30, true), (480, 30, true), (360, 30, true), (720, 30, false)];
         assert_eq!(picked, wanted);
         assert_eq!([fitted(1920, 1080, 720), fitted(1080, 1920, 720), fitted(640, 361, 720)], [(1280, 720), (720, 1280), (640, 362)]);
         assert!(is_video("a.MP4") && !is_video("a.png") && !is_video("mp4"));
@@ -233,6 +239,22 @@ pub mod tests {
             assert_eq!(plan(seconds, least_bytes(seconds)).short_side, 360);
         }
         assert_eq!(plan(10.0, 16e6).short_side, 1080);
+    }
+
+    #[test]
+    fn a_busy_film_uses_the_room_it_gets() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
+        }
+        let source = std::env::temp_dir().join(format!("island busy film {}.mp4", std::process::id()));
+        film(&source, (1280, 720), 3, 0, false).unwrap();
+        let most = 2_000_000;
+        let small = shrink_video(source.to_str().unwrap(), "island busy film", Cut { part: None, sound: true }, most, |_| ()).unwrap();
+        let after = fs::metadata(&small).unwrap().len();
+        fs::remove_file(small).unwrap();
+        fs::remove_file(source).unwrap();
+        assert!(after <= most && after > most * 3 / 4, "{after}");
     }
 
     #[test]
